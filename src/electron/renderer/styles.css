@@ -11418,3 +11418,11 @@ button.slot-device-toggle { width: 100%; min-height: 0; padding: 0; border: 0; b
 .main-view-nav-footer .tool-header-action { width: 22px; height: 22px; font-size: 14px; }
 
 .settings-panel .main-view-inspector .home-settings-header .tool-header-action { width: 22px; height: 22px; font-size: 14px; }
+/* The same widget layout, with unavailable online controls removed. */
+.offline-notice { font-size: 10px; color: var(--muted); padding: 0 0 8px; letter-spacing: .04em; }
+.offline-mode .settings-group:has(> [data-settings-section="limits"]),
+.offline-mode .settings-group:has(> [data-settings-section="sync"]),
+.offline-mode .settings-group:has(> [data-settings-section="plugins"]),
+.offline-mode .settings-subgroup:has(#appUpdateCheckButton),
+.offline-mode .settings-item:has(#discordRpcInput),
+.offline-mode #networkProxyGroup { display: none !important; }

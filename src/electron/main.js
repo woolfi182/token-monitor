@@ -509,9 +509,16 @@ const {
 const { createMacLiquidGlass } = require('./macLiquidGlass');
 const { isLightHex } = require('./renderer/themePresets');
 
-if (!app.isPackaged) loadDotEnv();
+const OFFLINE_MODE = process.env.TOKEN_MONITOR_OFFLINE === '1';
+const { enforceOfflineSettings } = require('./offlinePolicy');
+if (!app.isPackaged && !OFFLINE_MODE) loadDotEnv();
 
-const APP_NAME = 'Token Monitor';
+function openExternal(url, options) {
+  if (OFFLINE_MODE) return Promise.resolve();
+  return shell.openExternal(url, options);
+}
+
+const APP_NAME = OFFLINE_MODE ? 'Token Monitor Offline' : 'Token Monitor';
 const APP_ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon.png');
 const WINDOWS_APP_ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon-win.png');
 
@@ -589,7 +596,9 @@ const recoverMacWidgetLaunchServicesRegistration = createMacWidgetLaunchServices
 
 app.setName(APP_NAME);
 if (process.platform === 'win32') app.setAppUserModelId('com.javis.tokenmonitor');
-const gotLock = app.requestSingleInstanceLock();
+// LaunchServices owns single-instance activation for the sandboxed macOS app.
+// Chromium's socket lock cannot create its links inside the app container.
+const gotLock = process.mas || app.requestSingleInstanceLock();
 if (!gotLock) app.exit(0);
 
 const HOME_LIMIT_ACCOUNT_COUNT_DEFAULT = 3;
@@ -971,6 +980,7 @@ function collectorWeekStartsOn() {
 function electronUsageConfig(errorPrefix, { synced = false } = {}) {
   return usageConfigFromSettings(settings, {
     nativeRangesEnabled: true,
+    offlineOnly: OFFLINE_MODE,
     dailySessionSyncEnabled: synced && settings?.hubMode !== 'icloud',
     agentVersion: appVersion(),
     agentRuntime: 'electron-widget',
@@ -996,6 +1006,7 @@ function electronUsageConfig(errorPrefix, { synced = false } = {}) {
 }
 
 function electronLimitsConfig() {
+  if (OFFLINE_MODE) return { limitsEnabled: false, limitProviders: '' };
   const workbuddyEnabled = settings?.limitsEnabled !== false
     && parseLimitProviders(settings?.limitProviders).includes('workbuddy');
   const workbuddyDesktopSessionSupported = isSupportedWorkbuddyLocalAppPlatform();
@@ -1041,7 +1052,7 @@ function antigravityAccountService() {
     getAntigravityManagedAccounts: () => settings?.antigravityManagedAccounts,
     getCredentialStore: ensureCredentialStore,
     electronLimitsFetch,
-    openExternal: url => shell.openExternal(url),
+    openExternal: url => openExternal(url),
     setAntigravityManagedAccounts: value => { settings.antigravityManagedAccounts = value; },
     saveSettings,
     pushSettingsToRenderer,
@@ -1101,7 +1112,10 @@ function codexAccountService() {
 }
 function normalizeCodexManagedAccounts(...args) { return codexAccountService().normalizeCodexManagedAccounts(...args); }
 function hydrateCodexManagedAccounts(...args) { return codexAccountService().hydrateCodexManagedAccounts(...args); }
-function hydrateCodexManagedWorkspaceLabels(...args) { return codexAccountService().hydrateCodexManagedWorkspaceLabels(...args); }
+function hydrateCodexManagedWorkspaceLabels(...args) {
+  if (OFFLINE_MODE) return Promise.resolve();
+  return codexAccountService().hydrateCodexManagedWorkspaceLabels(...args);
+}
 
 function codexAccountsForRenderer(...args) { return codexAccountService().codexAccountsForRenderer(...args); }
 function codexManagedAccountsForCollector(...args) { return codexAccountService().codexManagedAccountsForCollector(...args); }
@@ -1349,7 +1363,7 @@ function workbuddyAccountService() {
       saveSettings: () => saveSettings({ throwOnError: true }),
       credentialStore: ensureCredentialStore(),
       fetch: electronLimitsFetch(),
-      openExternal: (url) => shell.openExternal(url),
+      openExternal: (url) => openExternal(url),
       onChanged: (account, reason, options = {}) => {
         pushSettingsToRenderer();
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1635,8 +1649,10 @@ function floatingBubblePayload() {
 function ensureSettingsLoaded() {
   if (settings) return settings;
   settings = readSettings();
+  settings.offlineMode = OFFLINE_MODE;
+  if (settings.offlineMode) enforceOfflineSettings(settings);
   const persistedCodexAccounts = settings.codexManagedAccounts;
-  const hydratedCodexAccounts = hydrateCodexManagedAccounts(persistedCodexAccounts);
+  const hydratedCodexAccounts = OFFLINE_MODE ? persistedCodexAccounts : hydrateCodexManagedAccounts(persistedCodexAccounts);
   persistedSettingsSnapshot = cloneSettingsSnapshot(settings);
   if (JSON.stringify(hydratedCodexAccounts) !== JSON.stringify(persistedCodexAccounts)) {
     settings.codexManagedAccounts = hydratedCodexAccounts;
@@ -2112,7 +2128,7 @@ function readSettings() {
         if (stat.isFile() && !stat.isSymbolicLink()) fs.chmodSync(settingsPath, 0o600);
       } catch (_) {}
     }
-    const storedCredentials = loadCredentialSettings(saved);
+    const storedCredentials = OFFLINE_MODE ? {} : loadCredentialSettings(saved);
     if (!saved.secret && defaults.secret) delete saved.secret;
     const merged = { ...defaults, ...saved, ...storedCredentials };
     Object.assign(merged, initializeHubProfiles(merged));
@@ -2361,7 +2377,7 @@ function readSettings() {
     if (merged.opencodeCookie && Object.keys(merged.opencodeProfiles || {}).length === 0) {
       merged.opencodeProfiles = { default: { cookie: merged.opencodeCookie, enabled: true } };
     }
-    migrateLegacyMimoCredentialFiles(merged.mimoManagedAccounts);
+    if (!OFFLINE_MODE) migrateLegacyMimoCredentialFiles(merged.mimoManagedAccounts);
     Object.assign(merged, normalizeTrayModeSettings(merged));
     return normalizeWindowBehaviorSettings(merged);
   }
@@ -2377,9 +2393,11 @@ function cloneSettingsSnapshot(value) {
 }
 
 function saveSettings(options = {}) {
+  if (settings.offlineMode) enforceOfflineSettings(settings);
   const previousSettings = cloneSettingsSnapshot(persistedSettingsSnapshot || settings);
   try {
-    persistSettingsAndCredentials({
+    if (settings.offlineMode) writePrivateJsonAtomic(settingsPath, stripCredentialSettings(settings));
+    else persistSettingsAndCredentials({
       store: ensureCredentialStore(),
       settingsPath,
       settings,
@@ -2397,6 +2415,7 @@ function saveSettings(options = {}) {
 }
 
 function seedInitialLimitProviders(summary) {
+  if (OFFLINE_MODE) return;
   return applyInitialLimitProviderSeed(initialLimitProvidersPending, summary, {
     settings,
     saveSettings,
@@ -2420,6 +2439,7 @@ function migrateCodexAdditionalLimits(visibleStats) {
 }
 
 function loginItemEnabledHere() {
+  if (OFFLINE_MODE) return false;
   if (!app.isPackaged) return false;
   // Electron login items only cover macOS/Windows; on Linux we manage an XDG
   // autostart entry ourselves, which needs the AppImage runtime ($APPIMAGE).
@@ -4961,6 +4981,7 @@ function applyEffectiveRates() {
 }
 
 async function refreshExchangeRates({ force = false } = {}) {
+  if (OFFLINE_MODE) return;
   if (rateCache === null) rateCache = readRateCache();
   if (force || isCacheStale(rateCache)) {
     try {
@@ -5441,6 +5462,7 @@ function currentWindowToggleShortcutStatus() {
 // The command carries identity only. Resolve at commit time, after any IPC
 // awaits, and persist the host-declared palette and finite tokens together.
 function preparePluginSkinSettings(patch, current, runtime) {
+  if (current.offlineMode) return { patch, authorSkin: null };
   if (Object.hasOwn(patch, 'pluginAuthorSkin')) throw new Error('author skin snapshots are host-owned');
   if (!Object.hasOwn(patch, 'pluginSkinRef')) return { patch, authorSkin: normalizePluginAuthorSkin(current.pluginAuthorSkin) };
   if (patch.pluginSkinRef === null && Object.keys(patch).every(key => ['pluginSkinRef', 'themeColors'].includes(key))) {
@@ -5506,6 +5528,11 @@ function settingsForRenderer() {
     subscriptionsHub: currentHubIdentity(),
     subscriptionsUpdatedAt: subscriptionDocumentVersion(subscriptionsDocumentFor(currentHubIdentity())),
     subscriptionsOrphaned: pendingOrphanedSubscriptions(),
+    ...(settings.offlineMode ? {
+      claudeManagedAccounts: [], codexManagedAccounts: [], antigravityManagedAccounts: [],
+      workbuddyManagedAccounts: [], mimoManagedAccounts: [], claudeWebLegacyAccount: null,
+      claudeWebLoginStatuses: {}, limitAccountForms: [], limitConnectionSources: []
+    } : {
     ...accountFieldProjection(settings, process.env),
     claudeManagedAccounts: claudeAccountService().accounts(),
     codexManagedAccounts: codexAccountsForRenderer(),
@@ -5517,6 +5544,7 @@ function settingsForRenderer() {
     claudeWebLoginStatuses: claudeAccountService().loginStatuses(),
     limitAccountForms: limitAccountFormsForRenderer(),
     limitConnectionSources: limitConnectionSourcesForRenderer(),
+    }),
     currencyRatesEffective: effectiveRates || resolveEffectiveRates(rateCache?.rates || {}, settings?.currencyRates || {}),
     currencyRateInfo: rateCache ? { source: rateCache.source, date: rateCache.date, fetchedAt: rateCache.fetchedAt } : null,
     windowToggleShortcutStatus: currentWindowToggleShortcutStatus(),
@@ -6263,7 +6291,7 @@ function ensureEdgeDockController() {
     onRefreshLimitAccount: (providerId, account) => refreshLimitProvider(providerId, account),
     limitProbes: () => limitProbes,
     onOpenResetForecastSource: () => {
-      if (isAllowedExternalUrl(CODEX_RESET_FORECAST_SOURCE_URL)) void shell.openExternal(CODEX_RESET_FORECAST_SOURCE_URL);
+      if (isAllowedExternalUrl(CODEX_RESET_FORECAST_SOURCE_URL)) void openExternal(CODEX_RESET_FORECAST_SOURCE_URL);
     },
     // The same setting the widget's rate readout toggles, so both stay in step.
     onToggleRateMode: toggleDockRateMode,
@@ -7365,6 +7393,7 @@ function sendAppUpdatePush() {
 }
 
 async function runAppUpdateCheck({ force = false, bypassCooldown = false } = {}) {
+  if (OFFLINE_MODE) return deriveAppUpdateState();
   // An outstanding install owns the updater until the guard is idle again.
   // electron-updater reports a failed check by emitting on the same global 'error'
   // event an install failure arrives on -- checkForUpdates() emits there and
@@ -7464,6 +7493,7 @@ function maybeRunBackgroundUpdateCheck() {
 }
 
 function scheduleStartupAppUpdateCheck() {
+  if (OFFLINE_MODE) return;
   const timer = setTimeout(() => {
     runAppUpdateCheck({ bypassCooldown: true }).catch(() => {});
   }, APP_UPDATE_STARTUP_DELAY_MS);
@@ -7471,6 +7501,7 @@ function scheduleStartupAppUpdateCheck() {
 }
 
 function startAppUpdateBackgroundChecks() {
+  if (OFFLINE_MODE) return;
   if (appUpdateBackgroundTimer) return;
   appUpdateBackgroundTimer = setInterval(maybeRunBackgroundUpdateCheck, 60 * 60 * 1000);
   appUpdateBackgroundTimer.unref?.();
@@ -7746,12 +7777,12 @@ function createWindow(boundsOverride, options = {}) {
     persistBoundsSoon();
   });
   if (!options.previousWindow) win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url)) shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) openExternal(url);
     return { action: 'deny' };
   });
   if (!options.previousWindow) win.webContents.on('will-navigate', (event, url) => {
     event.preventDefault();
-    if (isAllowedExternalUrl(url)) shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) openExternal(url);
   });
   applyWindowSettings();
   attachNativeMaterialVisibility(win, () => nativeMaterialOptions());
@@ -8023,12 +8054,12 @@ function createDashboardWindow() {
   attachNativeMaterialVisibility(win, () => nativeMaterialOptions(settings, true));
   syncNativeMaterialVisibility(win, nativeMaterialOptions(settings, true));
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedExternalUrl(url)) shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
     event.preventDefault();
-    if (isAllowedExternalUrl(url)) shell.openExternal(url);
+    if (isAllowedExternalUrl(url)) openExternal(url);
   });
   // Only dashboard:ready may first reveal a healthy window. Slow hub history must not
   // race a wall-clock fallback and expose the unprepared heatmap. Actual load
@@ -8522,6 +8553,10 @@ app.whenReady().then(() => {
   // The settings:update body, named so a credential save persists through the
   // exact same normalization, runtime reconfigure and limit invalidation.
   function applySettingsPatch(patch, onDotsVisibilityRefresh = () => {}, limitContext = {}) {
+    if (settings.offlineMode) patch = enforceOfflineSettings({ ...patch,
+      hiddenViews: patch.hiddenViews ?? settings.hiddenViews,
+      hiddenHomeModules: patch.hiddenHomeModules ?? settings.hiddenHomeModules
+    });
     patch = prepareHubProfilePatch(settings, patch);
     const skinSelection = preparePluginSkinSettings(patch, settings, pluginRuntime);
     patch = skinSelection.patch;
@@ -8550,6 +8585,8 @@ app.whenReady().then(() => {
     const previousProxyKey = JSON.stringify([settings.proxyUrl || '', settings.noProxy || '']);
     const normalizedCurrency = patch.currency !== undefined ? normalizeCurrency(patch.currency, settings.currency) : normalizeCurrency(settings.currency);
     const normalizedPatch = { ...patch, currency: normalizedCurrency };
+    // Runtime identity is selected by the signed entry point, never IPC.
+    delete normalizedPatch.offlineMode;
     // Only Cursor's explicit account lifecycle can assign manual ownership.
     delete normalizedPatch.cursorManualAccountIds;
     delete normalizedPatch.windowMaximized;
@@ -9237,10 +9274,12 @@ app.whenReady().then(() => {
   });
   let repositoryStars = null;
   ipcMain.handle('app:repositoryStars', () => {
+    if (OFFLINE_MODE) return null;
     repositoryStars ||= createRepositoryStars({ userAgent: `token-monitor/${app.getVersion()}` });
     return repositoryStars.get();
   });
   ipcMain.handle('app:getInfo', () => ({
+    offlineMode: OFFLINE_MODE,
     resettableSettingsDefaults: resettableSettingsDefaults(),
     notchCapabilities: notchController?.getCapabilities() || null,
     version: app.getVersion(),
@@ -9310,12 +9349,14 @@ app.whenReady().then(() => {
     if (!CUSTOM_SCAN_CLIENT_IDS.includes(client)) return { ok: false, error: 'unsupported-client' };
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory'],
+      securityScopedBookmarks: settings.offlineMode === true,
       defaultPath: app.getPath('home')
     });
     if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true };
     const dir = result.filePaths[0];
     const normalized = normalizeCustomScanPaths({ [client]: [dir] });
     if (!normalized[client]?.[0]) return { ok: false, error: 'unsupported-path' };
+    if (settings.offlineMode) require('./offlineFolders').rememberOfflineFolder(dir, result.bookmarks?.[0]);
     return { ok: true, dir: normalized[client][0] };
   });
   // The renderer sends a client id, never a path: anything it could send would
@@ -9330,7 +9371,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('app:openExternal', (_event, url) => {
     if (!isAllowedExternalUrl(url)) return { ok: false, error: 'url not in allowlist' };
-    return shell.openExternal(url)
+    return openExternal(url)
       .then(() => ({ ok: true }))
       .catch((error) => ({ ok: false, error: error.message }));
   });
@@ -9347,7 +9388,7 @@ app.whenReady().then(() => {
   ipcMain.handle('antigravity:removeAccount', (_event, id) => removeAntigravityManagedAccount(id));
   ipcMain.handle('mimo:accounts', () => mimoAccountsForRenderer());
   ipcMain.handle('mimo:addAccount', (_event, cookieHeader) => addMimoManagedAccount(cookieHeader));
-  ipcMain.handle('mimo:openConsole', () => shell.openExternal(MIMO_PLATFORM_CONSOLE_URL)
+  ipcMain.handle('mimo:openConsole', () => openExternal(MIMO_PLATFORM_CONSOLE_URL)
     .then(() => ({ ok: true }))
     .catch((error) => ({ ok: false, error: error.message })));
   ipcMain.handle('mimo:setAccountEnabled', (_event, id, enabled) => setMimoManagedAccountEnabled(id, enabled));
@@ -9472,7 +9513,7 @@ app.whenReady().then(() => {
         signal: controller.signal,
         onStatus: sendStatus
       }, {
-        openExternal: (url) => shell.openExternal(url),
+        openExternal: (url) => openExternal(url),
         copyToClipboard: (text) => clipboard.writeText(String(text || '')),
         fetch
       });
@@ -9542,6 +9583,10 @@ app.whenReady().then(() => {
   ipcMain.on('dashboard:close', (event) => { BrowserWindow.fromWebContents(event.sender)?.close(); });
   app.on('activate', () => {
     if (screenUiSuspended) return;
+    if (settings.offlineMode) {
+      focusExistingWindow();
+      return;
+    }
     // A parked history window is not owned by the dock or notch, so the normal
     // activation filter would return 'none' and never reach the wake path.
     if (mainWindowHibernated) {
@@ -9565,6 +9610,7 @@ app.whenReady().then(() => {
   });
   startPluginRuntime();
   function startPluginRuntime() {
+    if (OFFLINE_MODE) return;
     try {
       pluginRuntime = createPluginRuntime({
         fetchImpl: electronLimitsFetch(),
