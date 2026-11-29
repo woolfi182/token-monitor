@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { app, webContents } = require('electron');
+const { app, webContents, BrowserWindow } = require('electron');
 
 function runOfflineDiagnostics() {
   app.whenReady().then(() => {
@@ -20,11 +20,13 @@ function runOfflineDiagnostics() {
         report.networkDenied = true;
         for (const view of webContents.getAllWebContents()) {
           const url = view.getURL();
-          if (!url.includes('/renderer/index.html')) continue;
+          if (!url.includes('/renderer/index.html') && !url.includes('/renderer/edgeDock/index.html')) continue;
           const screenshot = await view.capturePage();
           const file = `widget-${view.id}.png`;
           fs.writeFileSync(path.join(output, file), screenshot.toPNG(), { mode: 0o600 });
-          report.views.push({ title: view.getTitle(), screenshot: file, size: screenshot.getSize() });
+          const window = BrowserWindow.fromWebContents(view);
+          report.views.push({ title: view.getTitle(), surface: new URL(url).searchParams.get('surface'),
+            visible: window?.isVisible(), bounds: window?.getBounds(), screenshot: file, size: screenshot.getSize() });
         }
         fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2), { mode: 0o600 });
         console.log('[offline] Acceptance report:', output);

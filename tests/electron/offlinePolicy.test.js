@@ -6,6 +6,19 @@ const { usageConfigFromSettings } = require('../../src/electron/runtimeConfig');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { buildEdgeDockCells } = require('../../src/electron/renderer/edgeDock/presentation');
+
+test('offline automatic dock shows local statistics and preserves custom layouts', () => {
+  const stats = { periods: { today: { tokens: 4200 }, month: { tokens: 8400 } } };
+  const settings = enforceOfflineSettings({ edgeDockItems: null });
+  const cells = buildEdgeDockCells(stats, { items: settings.edgeDockItems, limitsEnabled: settings.limitsEnabled });
+  assert.deepEqual(cells.map(cell => cell.id), ['stat:today', 'stat:month', 'stat:sessions']);
+  for (const items of [[], [{ type: 'stat', metric: 'liveRate' }]]) {
+    assert.equal(enforceOfflineSettings({ edgeDockItems: items }).edgeDockItems, items);
+  }
+  assert.equal(Object.hasOwn(enforceOfflineSettings({ glassOpacity: 70 }), 'edgeDockItems'), false,
+    'unrelated settings patches must not reset the dock layout');
+});
 
 test('offline settings reject enabling online services while retaining appearance', () => {
   const settings = enforceOfflineSettings({

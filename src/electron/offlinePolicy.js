@@ -17,6 +17,11 @@ const OFFLINE_SETTINGS = Object.freeze({
 /** @param {Record<string, any>} settings */
 function enforceOfflineSettings(settings) {
   Object.assign(settings, OFFLINE_SETTINGS);
+  // The online automatic layout contains only quota meters. Offline builds
+  // need local usage instead; keep explicit user layouts, including empty ones.
+  if (settings.edgeDockItems === null) {
+    settings.edgeDockItems = ['today', 'month', 'sessions'].map(metric => ({ type: 'stat', metric }));
+  }
   settings.hiddenViews = [...new Set([...String(settings.hiddenViews || '').split(',').filter(Boolean), 'limits', 'status'])].join(',');
   settings.hiddenHomeModules = [...new Set([...String(settings.hiddenHomeModules || '').split(',').filter(Boolean), 'limits'])].join(',');
   return settings;

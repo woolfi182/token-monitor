@@ -20,6 +20,7 @@ Use `mas-dev-x64` on Intel. The build downloads the pinned scanner and Electron 
 - Local Codex, Claude Code, Gemini, Antigravity and Grok usage folders have narrowly scoped read exceptions listed in `mas.entitlements`. Other sources can require a folder selected under **Settings → Tools**. Selected source folders use security-scoped bookmarks for reopening.
 - The app stores preferences, history and selected-folder grants inside its own container at `~/Library/Containers/com.woolfi.tokenmonitor.offline/`. This is separate from the ordinary Electron installation and the simpler Swift `Token Monitor Local` app. It is not an in-memory-only monitor.
 - Price catalogs and exchange rates are not refreshed. Missing prices are not evidence of free usage; token counts are the primary offline measurement.
+- The default Edge Dock shows today's tokens, monthly tokens and sessions. Choose **Settings → Window → Edge → Always visible** to keep it expanded; custom item layouts remain editable.
 - Source folders are read-only. A source requiring an online export or local self-sync must already have readable saved usage records. Permission-denied sources cannot contribute complete counts.
 
 The app refuses startup if its inherited network probe can connect or bind IP sockets. It also uses a kernel-managed file lock so a direct executable launch cannot start a second collector. It does not use `--no-sandbox` or `sandbox-exec`.
