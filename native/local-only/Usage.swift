@@ -83,6 +83,15 @@ struct CodexLedger {
         // Re-emitted snapshots can have fresh timestamps. Their unchanged total
         // still identifies the same observation. Exact replays are caught above.
         if let total, total == previous { return }
+        if let total, let previous, let last,
+           total.input < previous.input || total.output < previous.output,
+           total.total > 0, last.total > 0 {
+            // Codex can emit slightly out-of-order snapshots. Follow the
+            // upstream reader's proximity rule: within 2% of the prior total,
+            // or within two last-request increments, is stale rather than a
+            // reset. Keep the accepted baseline when skipping these rows.
+            if total.total * 100 >= previous.total * 98 || total.total + last.total * 2 >= previous.total { return }
+        }
         guard (last ?? total ?? .zero).total > 0 else { return }
         let increment: Tokens
         if let last {

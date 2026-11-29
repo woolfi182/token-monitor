@@ -123,6 +123,14 @@ struct Tests {
         let onlyLast: [String: Any] = ["timestamp": "2", "type": "event_msg", "payload": ["type": "token_count", "info": ["last_token_usage": ["input_tokens": 10, "output_tokens": 3]]]]
         let caughtUp = codexEvent(110, 33, last: (10, 3), stamp: "3")
         check(evaluate(.codex, [first, onlyLast, caughtUp]).totals[.codex] == Tokens(input: 110, output: 33), "Codex last-only event advances baseline before cumulative snapshot returns")
+        let advanced = codexEvent(110, 33, last: (10, 3), stamp: "2")
+        let stale = codexEvent(109, 32, last: (9, 2), stamp: "3")
+        let recovered = codexEvent(119, 35, last: (10, 3), stamp: "4")
+        check(evaluate(.codex, [first, advanced, stale, recovered]).totals[.codex] == Tokens(input: 120, output: 36), "Codex skips slightly regressed stale snapshot")
+        let anotherStale = codexEvent(108, 31, last: (8, 1), stamp: "3b")
+        check(evaluate(.codex, [first, advanced, stale, anotherStale, recovered]).totals[.codex] == Tokens(input: 120, output: 36), "Codex retains baseline through multiple stale regressions")
+        check(evaluate(.codex, [codexEvent(1000, 300, last: (1000, 300), stamp: "1"), codexEvent(990, 299, last: (1, 0), stamp: "2"), codexEvent(1005, 301, last: (5, 1), stamp: "3")]).totals[.codex] == Tokens(input: 1005, output: 301), "Codex two-percent stale proximity rule handles tiny last requests")
+        check(evaluate(.codex, [codexEvent(10000, 400, last: (10000, 400), stamp: "1"), codexEvent(7600, 280, last: (25, 4), stamp: "2"), codexEvent(7625, 284, last: (25, 4), stamp: "3")]).totals[.codex] == Tokens(input: 10050, output: 408), "Codex large regressions remain genuine resets")
 
         var one = grok, two = grok
         one["event_id"] = "event-one"; two["event_id"] = "event-two"
