@@ -126,8 +126,10 @@ const PROFILE_REDACTORS = Object.freeze({
 // field-by-field redacted copy only when present; function projects run the
 // declaration's own projector.
 function accountFieldProjection(settings, env = process.env) {
+  const providerIds = settings?.quotaOnlyMode ? require('../quotaPolicy').QUOTA_PROVIDERS : null;
   const out = {};
   for (const { entry, field } of accountFields()) {
+    if (providerIds && !providerIds.includes(entry.id)) continue;
     const project = field.project;
     if (!project) continue;
     if (project === 'set') {
@@ -162,8 +164,10 @@ function hasRetainedFixedCredential(entry, settings) {
 }
 
 function accountStatusProjection(settings, env = process.env) {
+  const providerIds = settings?.quotaOnlyMode ? require('../quotaPolicy').QUOTA_PROVIDERS : null;
   const out = {};
   for (const entry of LIMIT_PROVIDER_REGISTRY) {
+    if (providerIds && !providerIds.includes(entry.id)) continue;
     const discovered = entry.discover ? entry.discover(env) : null;
     if (entry.accountStatus) {
       Object.assign(out, entry.accountStatus({ settings, env, discovered }));

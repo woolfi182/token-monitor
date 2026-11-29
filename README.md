@@ -2,7 +2,7 @@
    <strong>EN</strong> | <a href="./README.zh-CN.md">简</a> | <a href="./README.zh-TW.md">繁</a> | <a href="./README.ko.md">KO</a> | <a href="./README.ja.md">JA</a> | <a href="./README.pt-BR.md">PT</a>
 </p>
 
-> **Offline macOS builds:** [Token Monitor Offline](native/offline/README.md) keeps the original Electron interface and Edge Dock with OS-enforced network denial. [Token Monitor Local](native/local-only/README.md) is the simpler Swift folder-reader app. The upstream installation commands below install the ordinary, online-capable Electron app.
+> **Private macOS builds:** [Token Monitor Private](native/offline/PRIVATE.md) restores live provider quota meters while disabling sync, plugins and updates. [Token Monitor Offline](native/offline/README.md) keeps the original interface with OS-enforced network denial and local token totals. [Token Monitor Local](native/local-only/README.md) is the simpler Swift folder-reader app. The upstream installation commands below install the ordinary, online-capable Electron app.
 
 <div align="center">
     <img src=".github/assets/app.png" alt="Token Monitor logo" width="120">

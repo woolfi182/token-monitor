@@ -184,7 +184,7 @@ function initialAppearance({ nativeHidden, windowVisible, search = '', stats = {
   const init = app.slice(app.indexOf('async function init()'));
   const helper = app.slice(app.indexOf('let hibernateRevealPending'), app.indexOf('async function init()'));
   const trayOpen = app.slice(app.indexOf('let pendingTrayOpen = null;'), app.indexOf('window.tokenMonitor.onFloatingBubbleState'));
-  const early = init.slice(init.indexOf('// Local appearance'), init.indexOf('if (!state.appInfo?.offlineMode) { try { await pluginApi?.list();'));
+  const early = init.slice(init.indexOf('// Local appearance'), init.indexOf('if (!state.appInfo?.offlineMode && !state.appInfo?.quotaOnlyMode) { try { await pluginApi?.list();'));
   vm.runInContext(`let initialSettingsApplied = false;\n${trayOpen}\n${helper}\n${early}`, context);
   return { applied: () => applied, signaled: () => signaled, frames, context };
 }

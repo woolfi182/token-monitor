@@ -53,6 +53,9 @@ function createElectronNetFetch(net) {
 function createElectronLimitsFetch({ net, env = process.env, getRoute = () => ({ env, deps: {} }) } = {}) {
   const netFetch = createElectronNetFetch(net);
   return async function electronLimitsFetch(input, init) {
+    // Private mode uses the endpoint-gated Chromium transport, never an
+    // environment-provided proxy transport that bypasses that gate.
+    if (env.TOKEN_MONITOR_QUOTA_ONLY === '1') return netFetch(input, init);
     const route = getRoute();
     const proxy = resolveProxyConfig(route.env);
     const transport = proxy.httpProxy || proxy.httpsProxy ? createOutboundFetch(route.env, route.deps || {}) : netFetch;
