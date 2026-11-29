@@ -1546,6 +1546,8 @@ function formatCost(value, unpricedTokens) {
     (cost) => currencyApi.formatCurrencyFromUsd(cost, currentCurrency()), formatNumber, t('usage.unpricedTokens'));
 }
 function setTotalCost(cost, unpricedTokens, available = true, host = els.cost) {
+  // This build does not download price catalogs; zero must not imply free usage.
+  if (state.appInfo?.offlineMode && !(cost > 0)) cost = null;
   let label = host.querySelector('.usage-cost-value');
   if (!label) {
     label = document.createElement('span');
@@ -5186,6 +5188,7 @@ function renderAccountSlotPanels() {
 }
 
 function refreshAccountSlotPanels() {
+  if (state.appInfo?.offlineMode) return Promise.resolve();
   if (accountSlotListPending) return;
   accountSlotListPending = true;
   const previousSlotLists = JSON.stringify(accountSlotLists);
@@ -6839,6 +6842,7 @@ function isRendererWindowHidden() {
 }
 
 function syncPluginLimitsDemand() {
+  if (state.appInfo?.offlineMode) return;
   const surface = visibleStatsSurface();
   const home = state.breakdown === 'home' && !String(state.settings?.hiddenHomeModules || '').split(',').includes('limits');
   const bubble = surface === 'bubble' && (['limitsAllSessions', 'bars', 'barsSession', 'barsWeekly', 'barsAllSessions'].includes(state.settings?.floatingBubbleContent)
@@ -16292,6 +16296,7 @@ pluginSettingsPanel = pluginApi && window.TokenMonitorPluginSettings
   }) : null;
 
 async function refreshPluginCatalog() {
+  if (state.appInfo?.offlineMode) return;
   if (!pluginApi) return;
   if (state.settingsSections?.plugins && pluginSettingsPanel && !pluginSettingsPanel.isInteracting()) {
     await pluginSettingsPanel.refresh();
@@ -16304,6 +16309,7 @@ async function refreshPluginCatalog() {
 // The tray bitmap has no DOM to observe, so its demand is the plugin items in
 // the custom layout whenever that layout is the one being drawn.
 function syncPluginTrayDemand() {
+  if (state.appInfo?.offlineMode) return;
   if (!pluginViewHost) return;
   const refs = state.settings?.showTrayIcon !== false && state.settings?.trayContent === 'custom'
     ? trayLayoutApi.trayLayoutPluginRefs(state.settings?.trayCustomLayout) : [];
@@ -16419,6 +16425,14 @@ async function init() {
   });
   window.tokenMonitor.onSystemUiThemePush?.((payload) => applySystemUiTheme(payload?.dark === true));
   try { state.appInfo = await window.tokenMonitor.getAppInfo?.(); } catch (_) {}
+  if (state.appInfo?.offlineMode) {
+    document.body.classList.add('offline-mode');
+    const notice = document.createElement('div');
+    notice.className = 'offline-notice';
+    notice.textContent = 'Offline · Local usage only';
+    notice.setAttribute('aria-label', 'Network access is blocked. Live limits, account sign-in, sync, plugins and updates are unavailable.');
+    document.querySelector('.titlebar')?.after(notice);
+  }
   setupSettingResets();
   if (!notchCapabilitiesSeeded) state.notchCapabilities = state.appInfo?.notchCapabilities || null;
   syncNotchCapabilities();
@@ -16428,7 +16442,7 @@ async function init() {
   if (els.aboutVersion) els.aboutVersion.textContent = state.appInfo?.version ? `v${state.appInfo.version}` : '—';
   state.settings = await window.tokenMonitor.getSettings();
   if (state.settings.periodTabOrder?.length) ensureVisiblePeriod(state.settings.periodTabOrder);
-  await refreshAccountSlotPanels();
+  if (!state.appInfo?.offlineMode) await refreshAccountSlotPanels();
   // Local appearance is sufficient for first reveal. Plugin discovery, sync,
   // updater and stats queries below must not hold the window off screen.
   // Tray startup also needs its saved appearance prepared before native show.
@@ -16456,10 +16470,10 @@ async function init() {
     if (document.hidden) signalAppearanceReady();
     else requestAnimationFrame(() => requestAnimationFrame(signalAppearanceReady));
   }
-  try { await pluginApi?.list(); } catch (_) {}
+  if (!state.appInfo?.offlineMode) { try { await pluginApi?.list(); } catch (_) {} }
   syncPluginTrayDemand();
   syncContentForm?.syncSettings();
-  await syncContentForm?.refresh(false);
+  if (!state.appInfo?.offlineMode) await syncContentForm?.refresh(false);
   applyEffectiveCurrencyRates();
   deliverTrayProviderIcons();
 
@@ -19799,6 +19813,7 @@ function renderCursorStatus(...args) { return legacyAccountOwners.cursor.renderC
 // answered. Claude is the exception: its rows are derived from the readings,
 // so renderExternalProviderStatus('claude') rebuilds them with its header.
 function refreshAccountOwnerReadings() {
+  if (state.appInfo?.offlineMode) return;
   for (const owner of Object.values(legacyAccountOwners)) owner.refreshReadings?.();
 }
 

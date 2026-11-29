@@ -310,6 +310,7 @@ test('headline tooltip follows unpriced usage and clears on priced or unavailabl
   };
   const context = vm.createContext({
     els: { cost }, document: { createElement: () => ({}) },
+    state: { appInfo: { offlineMode: false } },
     usageAttributionRowsApi: require('../../src/electron/renderer/usageAttributionRows'),
     formatCost: (value, missing) => `$${value.toFixed(2)}${missing > 0 ? ` + ${missing} unpriced tokens` : ''}`,
     formatNumber: String,

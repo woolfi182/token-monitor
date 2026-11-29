@@ -101,6 +101,7 @@ function normalizeAllTimeSince(value, fallback = DEFAULT_ALL_TIME_SINCE) {
 
 function usageConfigFromSettings(settings = {}, context = {}) {
   return {
+    offlineOnly: context.offlineOnly === true,
     clients: clientsCsvForSetting(settings.clients),
     codexDotsEnabled: settings.codexDotsEnabled === true,
     codexDotsVisible: settings.codexDotsVisible !== false,

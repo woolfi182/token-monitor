@@ -426,7 +426,7 @@ async function forkOnlyClientsAccepted(command, options = {}, clients = FORK_ONL
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-tokscale-probe-'));
   try {
     await spawnTokscaleJson(
-      ['--json', '--client', clients.join(','), '--today', '--home', home, '--no-spinner'],
+      ['--offline', '--json', '--client', clients.join(','), '--today', '--home', home, '--no-spinner'],
       options.timeoutMs ?? TOKSCALE_CAPABILITY_PROBE_TIMEOUT_MS,
       command,
       undefined,
@@ -1277,7 +1277,7 @@ async function collectUsageOnce(options) {
   const runTokscaleScan = options.runTokscale || ((input) => runTokscale({
     ...input,
     workspaces: projectsEnabled,
-    offlinePricing: options.offlinePricing,
+    offlinePricing: options.offlineOnly || options.offlinePricing,
     customScanPaths: options.customScanPaths,
     homeDir: options.homeDir,
     terminationOptions: options.subprocessTerminationOptions,
@@ -1316,7 +1316,7 @@ async function collectUsageOnce(options) {
   const runTokscaleWindowsScan = options.runTokscaleWindows || (options.runTokscale ? null : (input) => runTokscaleWindows({
     ...input,
     workspaces: projectsEnabled,
-    offlinePricing: options.offlinePricing,
+    offlinePricing: options.offlineOnly || options.offlinePricing,
     customScanPaths: options.customScanPaths,
     homeDir: options.homeDir,
     terminationOptions: options.subprocessTerminationOptions,
@@ -1361,7 +1361,7 @@ async function collectUsageOnce(options) {
   };
   const runGraphScan = options.runGraph || ((input) => runTokscaleGraph({
     ...input,
-    offlinePricing: options.offlinePricing,
+    offlinePricing: options.offlineOnly || options.offlinePricing,
     customScanPaths: options.customScanPaths,
     homeDir: options.homeDir,
     terminationOptions: options.subprocessTerminationOptions,
@@ -1453,31 +1453,32 @@ async function collectUsageOnce(options) {
     try { options.onProgress({ ...periods, periodWindows, updatedAt: new Date().toISOString() }); } catch (_) {}
   };
   if (normalizedClients) {
-    const selectedSyncClients = targetRequested ? targetClientsCsv : normalizedClients;
-    const syncClients = cursorSnapshot ? withoutCursor(selectedSyncClients) : selectedSyncClients;
-    if (!options.ampSyncManaged && syncClients.split(',').includes('amp')) {
-      await syncAmpForCollection(options, options.signal, () => reportTerminationUnconfirmed('amp-sync'));
+    if (!options.offlineOnly) {
+      const selectedSyncClients = targetRequested ? targetClientsCsv : normalizedClients;
+      const syncClients = cursorSnapshot ? withoutCursor(selectedSyncClients) : selectedSyncClients;
+      if (!options.ampSyncManaged && syncClients.split(',').includes('amp')) {
+        await syncAmpForCollection(options, options.signal, () => reportTerminationUnconfirmed('amp-sync'));
+      }
+      await maybeSyncCursor(syncClients, options.logger, {
+        minIntervalMs: selfSyncThrottle.minIntervalForTick(options, 'cursor'),
+        explicit: selfSyncSelected(options.forceSelfSync, 'cursor'),
+        signal: options.signal,
+        timeoutMs: options.selfSyncTimeoutMs,
+        terminationOptions: options.subprocessTerminationOptions,
+        onTerminationUnconfirmed: () => reportTerminationUnconfirmed('cursor-sync'),
+        onFailure: options.onSelfSyncFailed
+      });
+      await maybeSyncAntigravity(syncClients, options.logger, options.homeDir || os.homedir(), {
+        minIntervalMs: selfSyncThrottle.minIntervalForTick(options, 'antigravity'),
+        run: options.runAntigravitySync,
+        syncLockPath: options.antigravitySyncLockPath,
+        signal: options.signal,
+        timeoutMs: options.selfSyncTimeoutMs,
+        terminationOptions: options.subprocessTerminationOptions,
+        onTerminationUnconfirmed: () => reportTerminationUnconfirmed('antigravity-sync'),
+        onFailure: options.onSelfSyncFailed
+      });
     }
-    await maybeSyncCursor(syncClients, options.logger, {
-      minIntervalMs: selfSyncThrottle.minIntervalForTick(options, 'cursor'),
-      explicit: selfSyncSelected(options.forceSelfSync, 'cursor'),
-      signal: options.signal,
-      timeoutMs: options.selfSyncTimeoutMs,
-      terminationOptions: options.subprocessTerminationOptions,
-      onTerminationUnconfirmed: () => reportTerminationUnconfirmed('cursor-sync'),
-      onFailure: options.onSelfSyncFailed
-    });
-    await maybeSyncAntigravity(syncClients, options.logger, options.homeDir || os.homedir(), {
-      minIntervalMs: selfSyncThrottle.minIntervalForTick(options, 'antigravity'),
-      run: options.runAntigravitySync,
-      syncLockPath: options.antigravitySyncLockPath,
-      signal: options.signal,
-      timeoutMs: options.selfSyncTimeoutMs,
-      terminationOptions: options.subprocessTerminationOptions,
-      onTerminationUnconfirmed: () => reportTerminationUnconfirmed('antigravity-sync'),
-      onFailure: options.onSelfSyncFailed
-    });
-    throwIfAborted(options.signal);
     throwIfAborted(options.signal);
     if (anchorUsed) {
       // Anchored tick (watch-triggered): every tokscale period scan costs the
@@ -1832,7 +1833,7 @@ async function collectUsageOnce(options) {
   // This contribution is durable but has no rollout file. Keep it outside
   // windowsPeriods/todayPartitions so exact native watch deltas stay native.
   let codexLocalView = null;
-  if (trackedClientSet.has('codex') && options.codexLocalUsageEnabled !== false
+  if (!options.offlineOnly && trackedClientSet.has('codex') && options.codexLocalUsageEnabled !== false
     && options.codexDotsVisible !== false) {
     try {
       codexLocalView = await readLocalUsageView({
@@ -2539,7 +2540,7 @@ function startCollector(options) {
     ? SELF_SYNC_KINDS.filter(client => client !== 'cursor')
     : Array.isArray(selection) ? selection.filter(client => client !== 'cursor') : selection;
   let publishedCursorRevision = trackedClients.has('cursor') ? -1 : 0;
-  const cursorSource = trackedClients.has('cursor') ? createCursorUsageSource({
+  const cursorSource = !options.offlineOnly && trackedClients.has('cursor') ? createCursorUsageSource({
     signal: runtimeSignal,
     context: { day: localTodayKey(collectionDate(options.now)), pricing: pricingRevision, calendar: collectionCalendarKey(collectionDate(options.now)) },
     sync: (syncOptions) => maybeSyncCursor('cursor', log, {
@@ -3251,11 +3252,11 @@ function startCollector(options) {
       }
       if (stopped || runtimeSignal.aborted) return false;
     }
-    if (trackedClients.has('amp') && options.awaitInitialAmpSync && !initialCollectionComplete) {
+    if (!options.offlineOnly && trackedClients.has('amp') && options.awaitInitialAmpSync && !initialCollectionComplete) {
       initialAmpSync ||= startAmpImport(['amp']).promise;
       await initialAmpSync;
       if (stopped || runtimeSignal.aborted) return false;
-    } else if (trackedClients.has('amp') && selfSyncSelected(tickOptions.forceSelfSync, 'amp')) {
+    } else if (!options.offlineOnly && trackedClients.has('amp') && selfSyncSelected(tickOptions.forceSelfSync, 'amp')) {
       const job = startAmpImport(tickOptions.forceSelfSync);
       job.joinedByRefresh = true;
       await job.promise;
@@ -3707,7 +3708,7 @@ function startCollector(options) {
     const awaitAmp = options.awaitInitialAmpSync === true && !initialCollectionComplete && trackedClients.has('amp');
     // Amp can have new server-side threads without a local watch event. Kick
     // off its import independently, including in Smart mode while locally idle.
-    if (trackedClients.has('amp') && !ampImport && !awaitAmp) {
+    if (!options.offlineOnly && trackedClients.has('amp') && !ampImport && !awaitAmp) {
       const job = startAmpImport();
       void job.promise.then(result => {
         if (stopped || job.joinedByRefresh) return;
@@ -3869,7 +3870,7 @@ function startCollector(options) {
   loop();
   // Injected scans own their pricing in tests/embedders. Production downloads
   // run independently of usage ticks, never once per model or source event.
-  if (!options.runTokscale || options.refreshPricingCatalog) {
+  if (!options.offlineOnly && (!options.runTokscale || options.refreshPricingCatalog)) {
     pricingRefresher = createPricingCatalogRefresher({
       env: tokscaleEnvWithBlanksDropped(process.env),
       refresh: options.refreshPricingCatalog || (() => spawnTokscaleJson(
@@ -3892,7 +3893,7 @@ function startCollector(options) {
     }, options.sessionActivityTimers);
     activityScheduler.start();
   }
-  if (trackedClients.has('codex') && options.codexLocalUsageEnabled !== false
+  if (!options.offlineOnly && trackedClients.has('codex') && options.codexLocalUsageEnabled !== false
     && (options.codexDotsEnabled === true || (options.codexDotsEnabled === undefined
       && (options.env || process.env).TOKEN_MONITOR_CODEX_LOCAL_USAGE === '1'))) {
     codexLocalSource = createLocalUsageSource({
