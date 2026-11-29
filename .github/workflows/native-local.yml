@@ -1,0 +1,26 @@
+name: Native local monitor
+
+on:
+  pull_request:
+    paths:
+      - 'native/local-only/**'
+      - '.github/workflows/native-local.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'native/local-only/**'
+      - '.github/workflows/native-local.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native-local:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test synthetic local records
+        run: bash native/local-only/test.sh
+      - name: Build and verify sandbox signature
+        run: bash native/local-only/build.sh

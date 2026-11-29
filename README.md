@@ -1,6 +1,9 @@
 <p align="right">
    <strong>EN</strong> | <a href="./README.zh-CN.md">简</a> | <a href="./README.zh-TW.md">繁</a> | <a href="./README.ko.md">KO</a> | <a href="./README.ja.md">JA</a> | <a href="./README.pt-BR.md">PT</a>
 </p>
+
+> **This fork also includes [Token Monitor Local for macOS](native/local-only/README.md):** a separate sandboxed Swift app that reads selected session folders without network access. Follow its build instructions for the local-only target; the upstream installation commands below install the Electron app.
+
 <div align="center">
     <img src=".github/assets/app.png" alt="Token Monitor logo" width="120">
     <h1>Token Monitor</h1>
