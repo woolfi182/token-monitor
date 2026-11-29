@@ -101,6 +101,52 @@ struct Tests {
         }
         let result = scan(.claude)
         check(!String(describing: result).contains("DUMMY-SECRET"), "result contains only aggregate counters")
+
+        func evaluate(_ provider: Provider, _ rows: [[String: Any]]) -> ScanResult {
+            var reader = UsageReader(), session = "test-session"
+            for row in rows { reader.parse(row, provider: provider, session: &session) }
+            return reader.scan([])
+        }
+        func codexEvent(_ input: Int, _ output: Int, last: (Int, Int)?, stamp: String) -> [String: Any] {
+            var info: [String: Any] = ["total_token_usage": ["input_tokens": input, "output_tokens": output]]
+            if let last { info["last_token_usage"] = ["input_tokens": last.0, "output_tokens": last.1] }
+            return ["timestamp": stamp, "type": "event_msg", "payload": ["type": "token_count", "info": info]]
+        }
+        let first = codexEvent(100, 30, last: (100, 30), stamp: "1")
+        let reset = codexEvent(10, 3, last: (10, 3), stamp: "2")
+        check(evaluate(.codex, [first, reset]).totals[.codex] == Tokens(input: 110, output: 33), "Codex counts last request across cumulative reset")
+        let rewrite = codexEvent(200000, 25000, last: (50, 10), stamp: "3")
+        check(evaluate(.codex, [first, rewrite]).totals[.codex] == Tokens(input: 150, output: 40), "Codex ignores rewritten cumulative jump when last is present")
+        check(evaluate(.codex, [first, first, reset, reset, first]).totals[.codex] == Tokens(input: 110, output: 33), "Codex skips repeated and replayed snapshots")
+        check(evaluate(.codex, [codexEvent(1000, 300, last: (10, 3), stamp: "1")]).totals[.codex] == Tokens(input: 10, output: 3), "Codex first last request does not import historical cumulative prefix")
+        check(evaluate(.codex, [codexEvent(100, 30, last: nil, stamp: "1"), codexEvent(50, 15, last: nil, stamp: "2"), codexEvent(80, 25, last: nil, stamp: "3")]).totals[.codex] == Tokens(input: 130, output: 40), "Codex total-only fallback advances from reset baseline")
+        let onlyLast: [String: Any] = ["timestamp": "2", "type": "event_msg", "payload": ["type": "token_count", "info": ["last_token_usage": ["input_tokens": 10, "output_tokens": 3]]]]
+        let caughtUp = codexEvent(110, 33, last: (10, 3), stamp: "3")
+        check(evaluate(.codex, [first, onlyLast, caughtUp]).totals[.codex] == Tokens(input: 110, output: 33), "Codex last-only event advances baseline before cumulative snapshot returns")
+
+        var one = grok, two = grok
+        one["event_id"] = "event-one"; two["event_id"] = "event-two"
+        two["ctx"] = ["loop_index": 1, "prompt_tokens": 80, "completion_tokens": 20]
+        check(evaluate(.grok, [one, two, one]).totals[.grok] == Tokens(input: 180, output: 45), "Grok distinct native IDs survive identical timestamp and loop; ID replay deduplicates")
+        for field in ["event_id", "eventId", "id", "uuid"] {
+            var a = grok, b = grok
+            var ac = grok["ctx"] as! [String: Any], bc = ac
+            ac[field] = "one"; bc[field] = "two"
+            a["ctx"] = ac; b["ctx"] = bc
+            check(evaluate(.grok, [a, b, a]).totals[.grok] == Tokens(input: 200, output: 50), "Grok nested native ID \(field)")
+        }
+        one.removeValue(forKey: "event_id"); two.removeValue(forKey: "event_id")
+        check(evaluate(.grok, [one, two, one]).totals[.grok] == Tokens(input: 180, output: 45), "Grok distinct ID-less rows survive timestamp collision; exact copies deduplicate")
+
+        let copiedRoot = root.appendingPathComponent("codex-copies")
+        try fm.createDirectory(at: copiedRoot, withIntermediateDirectories: true)
+        let copiedRows: [[String: Any]] = [["type": "session_meta", "payload": ["id": "copied-reset-session"]], first, reset, rewrite]
+        var copiedData = Data()
+        for row in copiedRows { copiedData.append(try JSONSerialization.data(withJSONObject: row)); copiedData.append(10) }
+        try copiedData.write(to: copiedRoot.appendingPathComponent("original.jsonl"))
+        try copiedData.write(to: copiedRoot.appendingPathComponent("renamed-copy.jsonl"))
+        var copiedReader = UsageReader()
+        check(copiedReader.scan([Source(provider: .codex, url: copiedRoot)]).totals[.codex] == Tokens(input: 160, output: 43), "Codex copied rollouts deduplicate after resets and rewritten totals")
         print("Passed \(checks) local reader checks (synthetic data only)")
     }
 }

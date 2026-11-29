@@ -50,7 +50,11 @@ enum ReadFailure: Error { case unreadable, malformed, oversized }
 // Only hashes, counters and provider labels survive parsing. No transcript strings
 // are retained in the result, written to disk, or passed to diagnostics.
 func digest(_ text: String) -> String {
-    SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    digest(Data(text.utf8))
+}
+
+func digest(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
 }
 
 func count(_ value: Any?) -> Int64? {
@@ -65,9 +69,46 @@ func counts(_ object: [String: Any], input: String, output: String) -> Tokens? {
     return Tokens(input: i, output: o)
 }
 
+struct CodexLedger {
+    private var previous: Tokens?
+    private var snapshots = Set<String>()
+    private(set) var observed = Tokens.zero
+
+    mutating func accept(_ row: [String: Any], info: [String: Any]) {
+        let total = (info["total_token_usage"] as? [String: Any]).flatMap { counts($0, input: "input_tokens", output: "output_tokens") }
+        let last = (info["last_token_usage"] as? [String: Any]).flatMap { counts($0, input: "input_tokens", output: "output_tokens") }
+        guard total != nil || last != nil,
+              let encoded = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]),
+              snapshots.insert(digest(encoded)).inserted else { return }
+        // Re-emitted snapshots can have fresh timestamps. Their unchanged total
+        // still identifies the same observation. Exact replays are caught above.
+        if let total, total == previous { return }
+        guard (last ?? total ?? .zero).total > 0 else { return }
+        let increment: Tokens
+        if let last {
+            // Compaction/capping can rewrite totals in either direction. The
+            // recorded last request remains authoritative, including on first read.
+            increment = last
+        } else if let total, let previous {
+            // Legacy total-only records cannot reveal spend across a reset.
+            // Establish the new baseline without inventing an increment.
+            guard total.input >= previous.input, total.output >= previous.output else {
+                self.previous = total
+                return
+            }
+            increment = Tokens(input: total.input - previous.input, output: total.output - previous.output)
+        } else {
+            increment = total ?? .zero
+        }
+        observed = observed.adding(increment)
+        previous = total ?? previous.map { $0.adding(increment) }
+    }
+}
+
 struct UsageReader {
     private var entries: [Provider: [String: Tokens]] = [:]
     private var seenFiles = Set<String>()
+    private var codexLedger = CodexLedger()
     private(set) var result = ScanResult()
 
     mutating func add(_ provider: Provider, key: String, tokens: Tokens) {
@@ -108,6 +149,7 @@ struct UsageReader {
         guard seenFiles.insert(identity).inserted else { return }
         result.files += 1
         if provider == .antigravity { try database(url); return }
+        codexLedger = CodexLedger()
         var session = digest(url.lastPathComponent)
         try lines(url) { data in
             guard !data.isEmpty else { return }
@@ -124,14 +166,16 @@ struct UsageReader {
         case .codex:
             guard let payload = row["payload"] as? [String: Any] else { return }
             if row["type"] as? String == "session_meta", let id = payload["id"] as? String {
-                session = digest(id)
+                let identity = digest(id)
+                if session != identity { codexLedger = CodexLedger() }
+                session = identity
             }
             guard row["type"] as? String == "event_msg", payload["type"] as? String == "token_count",
-                  let info = payload["info"] as? [String: Any],
-                  let usage = info["total_token_usage"] as? [String: Any],
-                  let tokens = counts(usage, input: "input_tokens", output: "output_tokens") else { return }
-            // These are session cumulative counters, not per-event increments.
-            add(provider, key: session, tokens: tokens)
+                  let info = payload["info"] as? [String: Any] else { return }
+            codexLedger.accept(row, info: info)
+            // A session rollout and its copies contribute one ledger, not one
+            // cumulative total per notification or one ledger per selected folder.
+            if codexLedger.observed.total > 0 { add(provider, key: session, tokens: codexLedger.observed) }
         case .claude:
             guard row["type"] as? String == "assistant", let message = row["message"] as? [String: Any],
                   let id = message["id"] as? String, let usage = message["usage"] as? [String: Any],
@@ -144,11 +188,18 @@ struct UsageReader {
             guard row["msg"] as? String == "shell.turn.inference_done",
                   let sid = row["sid"] as? String, let ctx = row["ctx"] as? [String: Any],
                   let tokens = counts(ctx, input: "prompt_tokens", output: "completion_tokens") else { return }
-            // Prefer native request identity; otherwise use event identity, never token counts alone.
-            let request = ctx["request_id"] as? String
-            let timestamp = row["ts"] as? String
-            guard request != nil || timestamp != nil else { result.issues += 1; return }
-            let key = request.map { sid + "|request|" + $0 } ?? [sid, "event", timestamp ?? "", String(describing: row["pid"] ?? ""), String(describing: ctx["loop_index"] ?? "")].joined(separator: "|")
+            let nativeID = [row, ctx].flatMap { object in
+                ["event_id", "eventId", "id", "uuid", "request_id"].compactMap { object[$0] as? String }
+            }.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let key: String
+            if let nativeID {
+                key = sid + "|id|" + nativeID
+            } else {
+                // Equal clocks/loop indices do not establish identity. Hash the
+                // normalized full row; exact copies collapse without retaining text.
+                guard let encoded = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else { return }
+                key = sid + "|row|" + digest(encoded)
+            }
             add(provider, key: key, tokens: tokens)
         case .ollama:
             guard row["done"] as? Bool == true,
