@@ -1547,7 +1547,7 @@ function formatCost(value, unpricedTokens) {
 }
 function setTotalCost(cost, unpricedTokens, available = true, host = els.cost) {
   // This build does not download price catalogs; zero must not imply free usage.
-  if (state.appInfo?.offlineMode && !(cost > 0)) cost = null;
+  if ((state.appInfo?.offlineMode || state.appInfo?.quotaOnlyMode) && !(cost > 0)) cost = null;
   let label = host.querySelector('.usage-cost-value');
   if (!label) {
     label = document.createElement('span');
@@ -16296,7 +16296,7 @@ pluginSettingsPanel = pluginApi && window.TokenMonitorPluginSettings
   }) : null;
 
 async function refreshPluginCatalog() {
-  if (state.appInfo?.offlineMode) return;
+  if (state.appInfo?.offlineMode || state.appInfo?.quotaOnlyMode) return;
   if (!pluginApi) return;
   if (state.settingsSections?.plugins && pluginSettingsPanel && !pluginSettingsPanel.isInteracting()) {
     await pluginSettingsPanel.refresh();
@@ -16309,7 +16309,7 @@ async function refreshPluginCatalog() {
 // The tray bitmap has no DOM to observe, so its demand is the plugin items in
 // the custom layout whenever that layout is the one being drawn.
 function syncPluginTrayDemand() {
-  if (state.appInfo?.offlineMode) return;
+  if (state.appInfo?.offlineMode || state.appInfo?.quotaOnlyMode) return;
   if (!pluginViewHost) return;
   const refs = state.settings?.showTrayIcon !== false && state.settings?.trayContent === 'custom'
     ? trayLayoutApi.trayLayoutPluginRefs(state.settings?.trayCustomLayout) : [];
@@ -16425,12 +16425,12 @@ async function init() {
   });
   window.tokenMonitor.onSystemUiThemePush?.((payload) => applySystemUiTheme(payload?.dark === true));
   try { state.appInfo = await window.tokenMonitor.getAppInfo?.(); } catch (_) {}
-  if (state.appInfo?.offlineMode) {
-    document.body.classList.add('offline-mode');
+  if (state.appInfo?.offlineMode || state.appInfo?.quotaOnlyMode) {
+    document.body.classList.add(state.appInfo.quotaOnlyMode ? 'quota-only-mode' : 'offline-mode');
     const notice = document.createElement('div');
     notice.className = 'offline-notice';
-    notice.textContent = 'Offline · Local usage only';
-    notice.setAttribute('aria-label', 'Network access is blocked. Live limits, account sign-in, sync, plugins and updates are unavailable.');
+    notice.textContent = state.appInfo.quotaOnlyMode ? 'Private · Provider quotas only' : 'Offline · Local usage only';
+    notice.setAttribute('aria-label', state.appInfo.quotaOnlyMode ? 'Provider quota requests are allowed. Sync, plugins, telemetry and updates are disabled.' : 'Network access is blocked. Live limits, account sign-in, sync, plugins and updates are unavailable.');
     document.querySelector('.titlebar')?.after(notice);
   }
   setupSettingResets();
@@ -16470,10 +16470,10 @@ async function init() {
     if (document.hidden) signalAppearanceReady();
     else requestAnimationFrame(() => requestAnimationFrame(signalAppearanceReady));
   }
-  if (!state.appInfo?.offlineMode) { try { await pluginApi?.list(); } catch (_) {} }
+  if (!state.appInfo?.offlineMode && !state.appInfo?.quotaOnlyMode) { try { await pluginApi?.list(); } catch (_) {} }
   syncPluginTrayDemand();
   syncContentForm?.syncSettings();
-  if (!state.appInfo?.offlineMode) await syncContentForm?.refresh(false);
+  if (!state.appInfo?.offlineMode && !state.appInfo?.quotaOnlyMode) await syncContentForm?.refresh(false);
   applyEffectiveCurrencyRates();
   deliverTrayProviderIcons();
 

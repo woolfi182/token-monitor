@@ -5,7 +5,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { app, webContents, BrowserWindow } = require('electron');
+const { app, webContents, BrowserWindow, net } = require('electron');
+const assert = require('node:assert/strict');
 
 function runOfflineDiagnostics() {
   app.whenReady().then(() => {
@@ -16,8 +17,17 @@ function runOfflineDiagnostics() {
       const report = { runId, mas: process.mas === true, networkDenied: false, views: [] };
       let succeeded = false;
       try {
-        execFileSync(path.join(process.resourcesPath, 'offline-network-check'), [], { timeout: 5000 });
-        report.networkDenied = true;
+        if (process.env.TOKEN_MONITOR_QUOTA_ONLY === '1') {
+          for (const transport of [globalThis.fetch, net.fetch.bind(net)]) {
+            await assert.rejects(transport('https://example.invalid/telemetry'), { code: 'ERR_QUOTA_NETWORK_POLICY' });
+          }
+          assert.throws(() => net.request('https://example.invalid/telemetry'), { code: 'ERR_QUOTA_NETWORK_POLICY' });
+          assert.throws(() => require('node:https').request('https://example.invalid/telemetry'), { code: 'ERR_QUOTA_NETWORK_POLICY' });
+          report.quotaPolicyVerified = true;
+        } else {
+          execFileSync(path.join(process.resourcesPath, 'offline-network-check'), [], { timeout: 5000 });
+          report.networkDenied = true;
+        }
         for (const view of webContents.getAllWebContents()) {
           const url = view.getURL();
           if (!url.includes('/renderer/index.html') && !url.includes('/renderer/edgeDock/index.html')) continue;

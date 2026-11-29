@@ -135,7 +135,7 @@ function ensureMimoExchangeFetch() {
 // global fetch refuses to save an account on exactly the machines this
 // transport exists for.
 function electronProviderDeps(deps = {}) {
-  return { ...deps, fetch: electronLimitsFetch(), mimoExchangeFetch: ensureMimoExchangeFetch(), museWebFetch: ensureMimoExchangeFetch() };
+  return { ...deps, ...(process.env.TOKEN_MONITOR_QUOTA_ONLY === '1' ? { readCodexRpc: async () => { throw new Error('CLI quota fallback is disabled in Private mode'); } } : {}), fetch: electronLimitsFetch(), mimoExchangeFetch: ensureMimoExchangeFetch(), museWebFetch: ensureMimoExchangeFetch() };
 }
 const {
   DEFAULT_CLIENTS,
@@ -510,7 +510,9 @@ const { createMacLiquidGlass } = require('./macLiquidGlass');
 const { isLightHex } = require('./renderer/themePresets');
 
 const OFFLINE_MODE = process.env.TOKEN_MONITOR_OFFLINE === '1';
+const QUOTA_ONLY_MODE = process.env.TOKEN_MONITOR_QUOTA_ONLY === '1';
 const { enforceOfflineSettings } = require('./offlinePolicy');
+const enforcePrivateSettings = QUOTA_ONLY_MODE ? require('./quotaPolicy').enforceQuotaSettings : enforceOfflineSettings;
 if (!app.isPackaged && !OFFLINE_MODE) loadDotEnv();
 
 function openExternal(url, options) {
@@ -518,7 +520,7 @@ function openExternal(url, options) {
   return shell.openExternal(url, options);
 }
 
-const APP_NAME = OFFLINE_MODE ? 'Token Monitor Offline' : 'Token Monitor';
+const APP_NAME = QUOTA_ONLY_MODE ? 'Token Monitor Private' : OFFLINE_MODE ? 'Token Monitor Offline' : 'Token Monitor';
 const APP_ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon.png');
 const WINDOWS_APP_ICON_PATH = path.join(__dirname, '..', '..', 'assets', 'icon-win.png');
 
@@ -789,7 +791,7 @@ function defaultSettings() {
     modelAliasGrouping: 'off',
     limitsEnabled: parseBoolean(process.env.TOKEN_MONITOR_LIMITS_ENABLED, true),
     limitAccountPresentation: {},
-    limitProviders: parseLimitProviders(process.env.TOKEN_MONITOR_LIMIT_PROVIDERS).join(','),
+    limitProviders: QUOTA_ONLY_MODE ? require('./quotaPolicy').QUOTA_PROVIDERS.join(',') : parseLimitProviders(process.env.TOKEN_MONITOR_LIMIT_PROVIDERS).join(','),
     limitProviderOrder: defaultLimitProviderOrder(),
     homeLimitProviderOrder: '',
     hiddenHomeLimitProviders: '',
@@ -1006,7 +1008,7 @@ function electronUsageConfig(errorPrefix, { synced = false } = {}) {
 }
 
 function electronLimitsConfig() {
-  if (OFFLINE_MODE) return { limitsEnabled: false, limitProviders: '' };
+  if (OFFLINE_MODE && !QUOTA_ONLY_MODE) return { limitsEnabled: false, limitProviders: '' };
   const workbuddyEnabled = settings?.limitsEnabled !== false
     && parseLimitProviders(settings?.limitProviders).includes('workbuddy');
   const workbuddyDesktopSessionSupported = isSupportedWorkbuddyLocalAppPlatform();
@@ -1020,11 +1022,11 @@ function electronLimitsConfig() {
     workbuddyDesktopSessionEnabled,
     workbuddyLocalSession: workbuddyDesktopSessionEnabled ? electronWorkbuddyLocalAuth.getSessionInfo() : {},
     workbuddyLocalSessions: workbuddyDesktopSessionEnabled ? electronWorkbuddyLocalAuth.getSessionInfos() : [],
-    workbuddyManagedAccounts: workbuddyAccountsForRenderer(),
+    workbuddyManagedAccounts: QUOTA_ONLY_MODE ? [] : workbuddyAccountsForRenderer(),
     defaultLimitProviders: defaultLimitProviders(),
     codexManagedAccounts: codexManagedAccountsForCollector(),
-    antigravityManagedAccounts: antigravityManagedAccountsForCollector(),
-    mimoManagedAccounts: mimoManagedAccountsForCollector()
+    antigravityManagedAccounts: QUOTA_ONLY_MODE ? [] : antigravityManagedAccountsForCollector(),
+    mimoManagedAccounts: QUOTA_ONLY_MODE ? [] : mimoManagedAccountsForCollector()
   });
 }
 
@@ -1061,7 +1063,7 @@ function antigravityAccountService() {
   });
 }
 function normalizeAntigravityManagedAccounts(...args) { return antigravityAccountService().normalizeAntigravityManagedAccounts(...args); }
-function antigravityAccountsForRenderer(...args) { return antigravityAccountService().antigravityAccountsForRenderer(...args); }
+function antigravityAccountsForRenderer(...args) { if (settings?.quotaOnlyMode) return []; return antigravityAccountService().antigravityAccountsForRenderer(...args); }
 
 function antigravityManagedAccountsForCollector(...args) { return antigravityAccountService().antigravityManagedAccountsForCollector(...args); }
 function persistAntigravityCredentialsRenewal(...args) { return antigravityAccountService().persistAntigravityCredentialsRenewal(...args); }
@@ -1249,6 +1251,7 @@ function credentialProbeDeps(renewed = {}) {
 
 function electronLimitsDeps() {
   return {
+    ...(QUOTA_ONLY_MODE ? { readCodexRpc: async () => { throw new Error('CLI quota fallback is disabled in Private mode'); } } : {}),
     fetch: electronLimitsFetch(),
     mimoExchangeFetch: ensureMimoExchangeFetch(),
     museWebFetch: ensureMimoExchangeFetch(),
@@ -1649,10 +1652,11 @@ function floatingBubblePayload() {
 function ensureSettingsLoaded() {
   if (settings) return settings;
   settings = readSettings();
-  settings.offlineMode = OFFLINE_MODE;
-  if (settings.offlineMode) enforceOfflineSettings(settings);
+  settings.offlineMode = OFFLINE_MODE && !QUOTA_ONLY_MODE;
+  settings.quotaOnlyMode = QUOTA_ONLY_MODE;
+  if (settings.offlineMode || settings.quotaOnlyMode) enforcePrivateSettings(settings);
   const persistedCodexAccounts = settings.codexManagedAccounts;
-  const hydratedCodexAccounts = OFFLINE_MODE ? persistedCodexAccounts : hydrateCodexManagedAccounts(persistedCodexAccounts);
+  const hydratedCodexAccounts = OFFLINE_MODE && !QUOTA_ONLY_MODE ? persistedCodexAccounts : hydrateCodexManagedAccounts(persistedCodexAccounts);
   persistedSettingsSnapshot = cloneSettingsSnapshot(settings);
   if (JSON.stringify(hydratedCodexAccounts) !== JSON.stringify(persistedCodexAccounts)) {
     settings.codexManagedAccounts = hydratedCodexAccounts;
@@ -2128,7 +2132,7 @@ function readSettings() {
         if (stat.isFile() && !stat.isSymbolicLink()) fs.chmodSync(settingsPath, 0o600);
       } catch (_) {}
     }
-    const storedCredentials = OFFLINE_MODE ? {} : loadCredentialSettings(saved);
+    const storedCredentials = OFFLINE_MODE && !QUOTA_ONLY_MODE ? {} : loadCredentialSettings(saved);
     if (!saved.secret && defaults.secret) delete saved.secret;
     const merged = { ...defaults, ...saved, ...storedCredentials };
     Object.assign(merged, initializeHubProfiles(merged));
@@ -2393,7 +2397,7 @@ function cloneSettingsSnapshot(value) {
 }
 
 function saveSettings(options = {}) {
-  if (settings.offlineMode) enforceOfflineSettings(settings);
+  if (settings.offlineMode || settings.quotaOnlyMode) enforcePrivateSettings(settings);
   const previousSettings = cloneSettingsSnapshot(persistedSettingsSnapshot || settings);
   try {
     if (settings.offlineMode) writePrivateJsonAtomic(settingsPath, stripCredentialSettings(settings));
@@ -5462,7 +5466,7 @@ function currentWindowToggleShortcutStatus() {
 // The command carries identity only. Resolve at commit time, after any IPC
 // awaits, and persist the host-declared palette and finite tokens together.
 function preparePluginSkinSettings(patch, current, runtime) {
-  if (current.offlineMode) return { patch, authorSkin: null };
+  if (current.offlineMode || current.quotaOnlyMode) return { patch, authorSkin: null };
   if (Object.hasOwn(patch, 'pluginAuthorSkin')) throw new Error('author skin snapshots are host-owned');
   if (!Object.hasOwn(patch, 'pluginSkinRef')) return { patch, authorSkin: normalizePluginAuthorSkin(current.pluginAuthorSkin) };
   if (patch.pluginSkinRef === null && Object.keys(patch).every(key => ['pluginSkinRef', 'themeColors'].includes(key))) {
@@ -5537,12 +5541,12 @@ function settingsForRenderer() {
     claudeManagedAccounts: claudeAccountService().accounts(),
     codexManagedAccounts: codexAccountsForRenderer(),
     antigravityManagedAccounts: antigravityAccountsForRenderer(),
-    workbuddyManagedAccounts: workbuddyAccountsForRenderer(),
-    mimoManagedAccounts: mimoAccountsForRenderer(),
+    workbuddyManagedAccounts: settings.quotaOnlyMode ? [] : workbuddyAccountsForRenderer(),
+    mimoManagedAccounts: settings.quotaOnlyMode ? [] : mimoAccountsForRenderer(),
     ...accountStatusProjection(settings, process.env),
     claudeWebLegacyAccount: claudeAccountService().legacyAccount(),
     claudeWebLoginStatuses: claudeAccountService().loginStatuses(),
-    limitAccountForms: limitAccountFormsForRenderer(),
+    limitAccountForms: limitAccountFormsForRenderer().filter(form => !settings.quotaOnlyMode || require('./quotaPolicy').QUOTA_PROVIDERS.includes(form.id)),
     limitConnectionSources: limitConnectionSourcesForRenderer(),
     }),
     currencyRatesEffective: effectiveRates || resolveEffectiveRates(rateCache?.rates || {}, settings?.currencyRates || {}),
@@ -8553,7 +8557,9 @@ app.whenReady().then(() => {
   // The settings:update body, named so a credential save persists through the
   // exact same normalization, runtime reconfigure and limit invalidation.
   function applySettingsPatch(patch, onDotsVisibilityRefresh = () => {}, limitContext = {}) {
-    if (settings.offlineMode) patch = enforceOfflineSettings({ ...patch,
+    if (settings.offlineMode || settings.quotaOnlyMode) patch = enforcePrivateSettings({ ...patch,
+      limitsEnabled: patch.limitsEnabled ?? settings.limitsEnabled,
+      limitProviders: patch.limitProviders ?? settings.limitProviders,
       hiddenViews: patch.hiddenViews ?? settings.hiddenViews,
       hiddenHomeModules: patch.hiddenHomeModules ?? settings.hiddenHomeModules
     });
@@ -8587,6 +8593,7 @@ app.whenReady().then(() => {
     const normalizedPatch = { ...patch, currency: normalizedCurrency };
     // Runtime identity is selected by the signed entry point, never IPC.
     delete normalizedPatch.offlineMode;
+    delete normalizedPatch.quotaOnlyMode;
     // Only Cursor's explicit account lifecycle can assign manual ownership.
     delete normalizedPatch.cursorManualAccountIds;
     delete normalizedPatch.windowMaximized;
@@ -9279,7 +9286,8 @@ app.whenReady().then(() => {
     return repositoryStars.get();
   });
   ipcMain.handle('app:getInfo', () => ({
-    offlineMode: OFFLINE_MODE,
+    offlineMode: OFFLINE_MODE && !QUOTA_ONLY_MODE,
+    quotaOnlyMode: QUOTA_ONLY_MODE,
     resettableSettingsDefaults: resettableSettingsDefaults(),
     notchCapabilities: notchController?.getCapabilities() || null,
     version: app.getVersion(),
@@ -9349,14 +9357,14 @@ app.whenReady().then(() => {
     if (!CUSTOM_SCAN_CLIENT_IDS.includes(client)) return { ok: false, error: 'unsupported-client' };
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory'],
-      securityScopedBookmarks: settings.offlineMode === true,
+      securityScopedBookmarks: OFFLINE_MODE,
       defaultPath: app.getPath('home')
     });
     if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true };
     const dir = result.filePaths[0];
     const normalized = normalizeCustomScanPaths({ [client]: [dir] });
     if (!normalized[client]?.[0]) return { ok: false, error: 'unsupported-path' };
-    if (settings.offlineMode) require('./offlineFolders').rememberOfflineFolder(dir, result.bookmarks?.[0]);
+    if (OFFLINE_MODE) require('./offlineFolders').rememberOfflineFolder(dir, result.bookmarks?.[0]);
     return { ok: true, dir: normalized[client][0] };
   });
   // The renderer sends a client id, never a path: anything it could send would
@@ -9583,7 +9591,7 @@ app.whenReady().then(() => {
   ipcMain.on('dashboard:close', (event) => { BrowserWindow.fromWebContents(event.sender)?.close(); });
   app.on('activate', () => {
     if (screenUiSuspended) return;
-    if (settings.offlineMode) {
+    if (settings.offlineMode || settings.quotaOnlyMode) {
       focusExistingWindow();
       return;
     }

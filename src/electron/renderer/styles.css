@@ -11426,3 +11426,9 @@ button.slot-device-toggle { width: 100%; min-height: 0; padding: 0; border: 0; b
 .offline-mode .settings-subgroup:has(#appUpdateCheckButton),
 .offline-mode .settings-item:has(#discordRpcInput),
 .offline-mode #networkProxyGroup { display: none !important; }
+
+.quota-only-mode .settings-group:has(> [data-settings-section="sync"]),
+.quota-only-mode .settings-group:has(> [data-settings-section="plugins"]),
+.quota-only-mode .settings-subgroup:has(#appUpdateCheckButton),
+.quota-only-mode .settings-item:has(#discordRpcInput),
+.quota-only-mode #networkProxyGroup { display: none !important; }
