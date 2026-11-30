@@ -18,6 +18,8 @@ Use `mas-dev-x64` on Intel. Like the fully offline target, this is an ad-hoc sig
 
 The default Edge Dock contains today's usage, provider quota rings and sessions. Provider polling can be disabled individually. Explicit dock layouts remain configurable. Missing prices remain unknown; token totals are not subscription limits.
 
+Multiple Claude subscriptions have separate quota rings and account cards. Configure extra Claude Code profiles with `claudeAdditionalConfigDirs` in the container's `Data/Library/Application Support/Token Monitor Private/settings.json`, using absolute directory paths, then restart. The default Claude sign-in remains enabled. Each ring reports that subscription's remaining quota; local token totals and sessions remain provider-wide and are omitted from these separate account cards because transcripts do not prove billing identity. Expired custom-profile credentials must be renewed in Claude Code using that same configuration directory.
+
 ## Network boundary
 
 Unlike [Token Monitor Offline](README.md), Private mode has the macOS outgoing-network entitlement. Hostname/path restrictions are enforced by application code, **not by the OS sandbox**. The policy checks exact HTTPS endpoints and methods, denies redirects, gates Node HTTP(S), global fetch and Chromium requests, and bypasses inherited proxy transports for provider requests. Supported providers cannot launch CLI quota fallbacks. The scanner and its helpers inherit outgoing permission, but usage collection remains in offline mode with remote pricing and self-sync disabled.

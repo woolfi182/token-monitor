@@ -66,6 +66,8 @@ The [shared activity pipeline](../architecture.md) owns refresh, patches and thi
 
 ## Limits source order
 
+The desktop accepts `claudeAdditionalConfigDirs` in its local `settings.json`: an array of absolute Claude Code configuration-directory paths, read on restart. Each directory adds an independent OAuth lane beside the default login. Custom macOS roots use Claude Code's directory-specific Keychain service and never fall back to the default Keychain login. Server account and organization identity deduplicates repeated logins to the same subscription. An unresolved local lane prevents retiring previously observed local accounts. Paths remain in main; credentials never enter renderer settings. Sandboxed builds need a user-selected folder grant to read credential files outside existing grants; Keychain-backed profiles do not require a transcript-folder grant for quota reads.
+
 `fetchClaudeAccountsLimits()` collects each saved Web account alongside the automatically detected OAuth/CLI account. Accounts are probed independently; a failed Web session cannot suppress another account. Each Web account has its own organization selection and cached display identity. Account-scoped refreshes publish only the requested identity. Removing or disabling a Web credential reconciles the stable identity through its remaining Web, legacy and OAuth/CLI sources; only a confirmed missing identity is retired. Before identity resolution, clear only that managed ID's provisional row, then reconcile the provider without clearing its other identities. Transient failures retain last-good data through the limits runtime.
 
 The single-credential `fetchClaudeLimits()` remains the form validator and uses these mutually exclusive paths:

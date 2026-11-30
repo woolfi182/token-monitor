@@ -10,6 +10,7 @@ const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { BROWSER_USER_AGENT } = require('../../browserUserAgent');
 const { aggregateLimits, normalizeLimitProvider } = require('../../limits/core');
 const { abortError, runWithProbeDeadline } = require('../../probeDeadline');
@@ -252,12 +253,16 @@ async function readClaudeCredentials(deps = {}) {
   }
 
   if ((deps.platform || process.platform) === 'darwin' && deps.readMacKeychain !== false) {
-    const text = await readMacKeychainSecret('Claude Code-credentials', deps).catch(() => '');
+    // Claude Code isolates custom configuration roots in a hashed service.
+    // Never fall back to the default login when an explicit root is missing.
+    const service = 'Claude Code-credentials' + (env.CLAUDE_CONFIG_DIR
+      ? `-${createHash('sha256').update(env.CLAUDE_CONFIG_DIR).digest('hex').slice(0, 8)}` : '');
+    const text = await readMacKeychainSecret(service, deps).catch(() => '');
     if (text) {
       const oauth = extractClaudeOauth(JSON.parse(text));
       const credentials = claudeCredentialsFromOauth(oauth, {
         source: 'keychain',
-        identity: `keychain:Claude Code-credentials:${oauth?.subscriptionType || ''}:${oauth?.rateLimitTier || ''}`
+        identity: `keychain:${service}:${oauth?.subscriptionType || ''}:${oauth?.rateLimitTier || ''}`
       });
       if (credentials) return credentials;
     }
@@ -1361,9 +1366,15 @@ async function refreshClaudeCredentials(currentCredentials, deps = {}, options =
 
 // The single-credential probe remains the save-time validator. Runtime fans out
 // the saved Web sessions alongside the automatic OAuth/CLI lane.
+function claudeAdditionalConfigDirs(deps = {}) {
+  return [...new Set((Array.isArray(deps.claudeAdditionalConfigDirs) ? deps.claudeAdditionalConfigDirs : [])
+    .filter(root => typeof root === 'string' && path.isAbsolute(root)))];
+}
+
 async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
   options = { ...options, claudeManagedAccounts: mergedOwnerAccounts(options, 'claude', options.claudeManagedAccounts || []) };
   if (deps.probe === true) return fetchClaudeLimits(options, deps);
+  const extraRoots = claudeAdditionalConfigDirs(deps);
   const accounts = normalizeClaudeManagedAccounts(options.claudeManagedAccounts).filter((account) => account.enabled);
   const legacyCookie = claudeWebCookie(deps.env || process.env, options);
   const web = [...accounts, ...(legacyCookie ? [{
@@ -1374,7 +1385,7 @@ async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
   const scopeField = ['accountKey', 'accountEmail', 'accountName'].find((key) => scope?.[key]);
   const matchesScope = (row) => !scopeField
     || String(row?.[scopeField] || '').toLowerCase() === String(scope[scopeField]).toLowerCase();
-  if (!scopeField && !scopeId && !web.length && !options.previousLimits?.providers?.some((row) => row.provider === 'claude')) {
+  if (!extraRoots.length && !scopeField && !scopeId && !web.length && !options.previousLimits?.providers?.some((row) => row.provider === 'claude')) {
     // This lane is the OAuth/CLI one, so a cold-start failure belongs to it.
     return fetchClaudeLimits({ ...options, claudeWebCookie: '' }, deps).catch((error) => {
       deps.noteLimitFailure?.(error, { source: 'oauth' });
@@ -1438,27 +1449,37 @@ async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
       }
     }
   }
-  let local;
-  try {
-    if (!scopeId && (scope?.reconcileSources || !scopeField || !rows.some((row) => row.status === 'ok' && matchesScope(row)))) {
-      local = await runWithProbeDeadline(({ signal }) => fetchClaudeLimits({ ...options, claudeWebCookie: '' }, { ...deps, signal }), {
+  const localRows = [];
+  if (!scopeId && (scope?.reconcileSources || !scopeField || !rows.some((row) => row.status === 'ok' && matchesScope(row)))) {
+    for (const root of [null, ...extraRoots]) {
+      const env = { ...(deps.env || process.env) };
+      if (root) {
+        env.CLAUDE_CONFIG_DIR = root;
+        delete env.CLAUDE_CODE_OAUTH_TOKEN;
+      }
+      delete env.CLAUDE_WEB_COOKIE;
+      try {
+        const local = await runWithProbeDeadline(({ signal }) => fetchClaudeLimits({ ...options, claudeWebCookie: '' }, {
+          ...deps, env, signal, ...(root ? { claudeCredentialPath: path.join(root, '.credentials.json') } : {})
+        }), {
         signal: deps.signal, deadlineMs: deps.claudeLocalAccountTimeoutMs || 120000
-      });
-      rows.push(local);
+        });
+        localRows.push(local);
+      } catch (error) {
+        if (deps.signal?.aborted) throw abortError(deps.signal);
+        deps.noteLimitFailure?.(error, { source: 'oauth' });
+        localRows.push({ provider: 'claude', status: error?.status || 'unavailable', windows: [] });
+      }
     }
-  } catch (error) {
-    if (deps.signal?.aborted) throw abortError(deps.signal);
-    deps.noteLimitFailure?.(error, { source: 'oauth' });
-    local = { provider: 'claude', status: error?.status || 'unavailable', windows: [] };
-    rows.push(local);
   }
-  const localIdentityMissing = local?.status === 'notConfigured';
+  rows.push(...localRows);
+  const localResolved = localRows.length > 0 && localRows.every(row => row.status === 'ok' || row.status === 'notConfigured');
   const represented = new Set(rows.map((row) => row.accountKey).filter(Boolean));
   for (const previous of options.previousLimits?.providers || []) {
     if (scopeField || scopeId) break;
     if (previous.provider !== 'claude' || !previous.accountKey || represented.has(previous.accountKey)) continue;
     const retired = previous.source === 'web' ? !unidentifiedWebFailure
-      : local?.status === 'ok' || localIdentityMissing;
+      : localResolved;
     if (retired) rows.push({ provider: 'claude', accountKey: previous.accountKey, removed: true });
   }
   // Anonymous failures cannot stand in for every saved account in the runtime.
@@ -1469,7 +1490,7 @@ async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
   if (scopeField) {
     result = result.filter(matchesScope);
     if (!result.length) result.push({ provider: 'claude', [scopeField]: scope[scopeField],
-      ...(!unidentifiedWebFailure && (local?.status === 'ok' || localIdentityMissing)
+      ...(!unidentifiedWebFailure && localResolved
         ? { removed: true } : { status: 'unavailable', windows: [] }) });
   }
   // Reuse the account aggregator before the runtime's one-row-per-key commit:
@@ -2303,6 +2324,7 @@ async function touchClaudeAuthPath(deps = {}) {
 }
 
 module.exports = {
+  claudeAdditionalConfigDirs,
   claudeWebAccountMetadata,
   normalizeClaudeManagedAccounts,
   fetchClaudeAccountsLimits,

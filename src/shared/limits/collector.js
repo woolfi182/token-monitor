@@ -144,7 +144,8 @@ function providerPhysicalBoundMs(provider, options = {}, deps = {}) {
   let jobs = 1;
   if (provider === 'claude') {
     jobs = claudeLimits.normalizeClaudeManagedAccounts(mergedOwnerAccounts(options, 'claude', options.claudeManagedAccounts || [])).filter((account) => account.enabled).length
-      + (claudeWebCookie(deps.env || process.env, options) ? 1 : 0) + 1;
+      + (claudeWebCookie(deps.env || process.env, options) ? 1 : 0) + 1
+      + claudeLimits.claudeAdditionalConfigDirs(deps).length;
   }
   if (provider === 'codex') {
     const managed = normalizeCodexManagedAccounts(options.codexManagedAccounts || deps.codexManagedAccounts);

@@ -807,6 +807,7 @@ function defaultSettings() {
     limitsHistoryOpenMode: 'hover',
     claudePrepaidBalanceEnabled: parseBoolean(process.env.TOKEN_MONITOR_CLAUDE_PREPAID_BALANCE, true),
     claudeCliFallbackEnabled: true,
+    claudeAdditionalConfigDirs: [],
     antigravityLocalLimitsEnabled: true,
     // The key OpenCode stores for itself needs no setup, so tracking it is the
     // default. This turns that off for a machine that is signed in to an account
@@ -1251,6 +1252,7 @@ function credentialProbeDeps(renewed = {}) {
 
 function electronLimitsDeps() {
   return {
+    claudeAdditionalConfigDirs: settings.claudeAdditionalConfigDirs,
     ...(QUOTA_ONLY_MODE ? { readCodexRpc: async () => { throw new Error('CLI quota fallback is disabled in Private mode'); } } : {}),
     fetch: electronLimitsFetch(),
     mimoExchangeFetch: ensureMimoExchangeFetch(),
@@ -5502,6 +5504,7 @@ function settingsForRenderer() {
   delete rendererSettings.limitAccountPresentationCacheIdentity;
   delete rendererSettings.limitAccountPresentationPending;
   delete rendererSettings.syncContentState;
+  delete rendererSettings.claudeAdditionalConfigDirs;
   delete rendererSettings.pluginSkinRef;
   // Usage retained for untracked clients: only the collector transform reads
   // it, and it is most of the settings payload a renderer would clone and keep.
@@ -6133,6 +6136,7 @@ function edgeDockCellsFor(visibleStats, items = settings?.edgeDockItems, options
   refreshEdgeDockForecast();
   syncCodexPresentationActiveAccount();
   return buildEdgeDockCells(visibleStats, {
+    separateClaudeAccounts: settings?.quotaOnlyMode === true,
     includeUnavailableAccounts: options.includeUnavailableAccounts === true,
     availablePluginRefs: (pluginRuntime?.manager.surfaceCatalog('edgeDock') || []).map(view => view.ref),
     derivedPeriods,
