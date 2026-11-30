@@ -931,19 +931,33 @@
         // An explicitly chosen provider keeps its slot while it has nothing to
         // report (it renders as `--`), so the user's layout does not reshuffle
         // every time an account refreshes or signs out.
-        cells.push(providerCell(item.provider, byId.get(item.provider) || [], {
-          ...item,
-          pluginQuota: module ? { label: module.label, presentation: module.presentation, identityIcon: module.identityIcon } : null,
-          showCodexAdditionalLimits: options.showCodexAdditionalLimits,
-          subscriptionAccounts: allById.get(item.provider) || [],
-          stats,
-          groupedSessions,
-          localDeviceId: options.localDeviceId,
-          syncActive: options.syncActive,
-          codexManagedAccounts: options.codexManagedAccounts,
-          activeCodexAccountId: options.activeCodexAccountId,
-          codexResetForecast: options.codexResetForecast
-        }));
+        const records = byId.get(item.provider) || [];
+        const splitAccounts = options.separateClaudeAccounts === true && item.provider === 'claude' && records.some(record => record.accountKey);
+        const groups = splitAccounts
+          ? records.filter(record => !(item.hiddenAccounts || []).includes(record.accountKey)).map(record => [record])
+          : [records];
+        for (const group of groups) {
+          const cell = providerCell(item.provider, group, {
+            ...item,
+            ...(splitAccounts ? { showUsage: false, showSessions: false } : {}),
+            pluginQuota: module ? { label: module.label, presentation: module.presentation, identityIcon: module.identityIcon } : null,
+            showCodexAdditionalLimits: options.showCodexAdditionalLimits,
+            subscriptionAccounts: allById.get(item.provider) || [],
+            stats,
+            groupedSessions,
+            localDeviceId: options.localDeviceId,
+            syncActive: options.syncActive,
+            codexManagedAccounts: options.codexManagedAccounts,
+            activeCodexAccountId: options.activeCodexAccountId,
+            codexResetForecast: options.codexResetForecast
+          });
+          if (splitAccounts) {
+            cell.id = `${item.provider}:${group[0].accountKey}`;
+            // Session logs identify the client, not its billing subscription.
+            cell.sessions = [];
+          }
+          cells.push(cell);
+        }
       }
     }
     return cells;
