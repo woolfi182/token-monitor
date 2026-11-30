@@ -4,7 +4,6 @@ const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const tls = require('node:tls');
 const probe = require('../src/shared/providers/antigravity/probe');
 
 const METHODS = new Set(['GetUnleashData', 'RetrieveUserQuotaSummary', 'GetUserStatus']);
@@ -44,7 +43,7 @@ function createLocalAntigravityProbe(transports, deps = {}) {
       const connection = info.kind === 'cli' && descriptor && ports.includes(descriptor.port) ? descriptor : null;
       const token = info.csrfToken || connection?.csrfToken;
       if (!token) continue;
-      const permitted = connection && !info.csrfToken ? [connection.port] : ports;
+      const permitted = ports;
       for (const port of permitted) owners.set(port, { pid: info.pid, token });
       candidates.push({ ...info, csrfToken: token, hubPort: connection?.port || info.hubPort, extensionPort: null, extensionCsrfToken: null });
     }
@@ -55,7 +54,7 @@ function createLocalAntigravityProbe(transports, deps = {}) {
       callLs: async (/** @type {any} */ args) => {
         const owner = owners.get(args.port);
         if (!owner || args.csrfToken !== owner.token || !METHODS.has(args.method)
-            || !['http', 'https'].includes(args.scheme) || args.host && args.host !== '127.0.0.1') {
+            || args.scheme !== 'http' || args.host && args.host !== '127.0.0.1') {
           throw Object.assign(new Error('Unapproved local Antigravity request'), { status: 'unavailable' });
         }
         return probe.callLs({ ...args, desktopPid: undefined, host: '127.0.0.1' }, {
@@ -63,8 +62,7 @@ function createLocalAntigravityProbe(transports, deps = {}) {
             // The helper verifies the peer before transmitting any credentials.
             createConnection: (_options, done) => {
               void (deps.connectVerifiedSocket || probe.connectVerifiedDesktopSocket)(args.port, owner.pid, args.timeoutMs || 5000, args.signal, io)
-                .then((/** @type {import('node:net').Socket} */ socket) => done(null, args.scheme === 'https'
-                  ? tls.connect({ socket, rejectUnauthorized: false }) : socket), done);
+                .then((/** @type {import('node:net').Socket} */ socket) => done(null, socket), done);
             }
           }, callback)
         });

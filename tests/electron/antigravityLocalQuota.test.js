@@ -39,7 +39,7 @@ async function fixture(t, rejectOwner = false) {
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
   const port = server.address().port;
-  const run = createLocalAntigravityProbe({ http: http.request, https: require('node:https').request }, {
+  const run = createLocalAntigravityProbe({ http: http.request, https: () => assert.fail('Local helper must not use TLS or disable certificate checks') }, {
     detectProcessInfos: async () => [{ kind: 'cli', pid: 123, csrfToken: '' }],
     listeningPorts: async () => [port],
     readConnection: async () => ({ port, scheme: 'http', csrfToken: 'test-secret' }),
@@ -89,7 +89,7 @@ test('discovery skips an exited process and preserves cancellation', async () =>
   const reason = new Error('cancelled');
   const controller = new AbortController();
   const visited = [];
-  const run = createLocalAntigravityProbe({ http: http.request, https: require('node:https').request }, {
+  const run = createLocalAntigravityProbe({ http: http.request, https: () => assert.fail('Local helper must not use TLS or disable certificate checks') }, {
     detectProcessInfos: async () => [{ pid: 1 }, { pid: 2 }],
     readConnection: async () => null,
     listeningPorts: async pid => { visited.push(pid); if (pid === 2) controller.abort(reason); throw reason; }
