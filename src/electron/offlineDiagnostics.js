@@ -24,6 +24,12 @@ function runOfflineDiagnostics() {
           assert.throws(() => net.request('https://example.invalid/telemetry'), { code: 'ERR_QUOTA_NETWORK_POLICY' });
           assert.throws(() => require('node:https').request('https://example.invalid/telemetry'), { code: 'ERR_QUOTA_NETWORK_POLICY' });
           report.quotaPolicyVerified = true;
+          try {
+            const quota = await require('./antigravityLocalQuota').readLocalAntigravityQuota({});
+            report.antigravityLocal = { status: 'ok', windows: quota.windows };
+          } catch (error) {
+            report.antigravityLocal = { status: error.status || 'error', message: error.message };
+          }
         } else {
           execFileSync(path.join(process.resourcesPath, 'offline-network-check'), [], { timeout: 5000 });
           report.networkDenied = true;

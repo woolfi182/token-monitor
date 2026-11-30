@@ -211,7 +211,7 @@ async function readDesktopHubs(homeDir) {
   return hubs;
 }
 
-function parseProcessLine(line, desktopHubs) {
+function parseProcessLine(line, desktopHubs, includeInteractiveCli = false) {
   const trimmed = String(line || '').trim();
   if (!trimmed) return null;
   const split = trimmed.indexOf(' ');
@@ -221,7 +221,8 @@ function parseProcessLine(line, desktopHubs) {
   const command = trimmed.slice(split + 1).trim();
   if (!command) return null;
   const lower = commandForMatching(command);
-  const kind = antigravityProcessKind(lower);
+  const kind = antigravityProcessKind(lower) || (includeInteractiveCli
+    && /^(?:[^\s]*[/\\])?agy(?:\.exe)?(?:\s|$)/.test(lower) ? 'cli' : null);
   if (!kind) return null;
   const csrfToken = extractFlag('--csrf_token', command);
   const desktopHub = !csrfToken && kind === 'app' && isDesktopHubCommand(lower)
@@ -285,13 +286,13 @@ function runProcessText(cmd, args, { timeoutMs = 10000, deps = {}, emptyOnExitOn
   });
 }
 
-function processInfosFromText(stdout, desktopHubs) {
+function processInfosFromText(stdout, desktopHubs, includeInteractiveCli = false) {
   const infos = [];
   let sawTokenlessCsrfClient = false;
   for (const line of String(stdout || '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const info = parseProcessLine(trimmed, desktopHubs);
+    const info = parseProcessLine(trimmed, desktopHubs, includeInteractiveCli);
     if (info) {
       infos.push(info);
       continue;
@@ -313,7 +314,7 @@ async function requireDetectedProcessInfos(stdout, deps) {
   const desktopHubs = stdout.includes('--read_host_bridge_token_from_stdin')
     ? await readDesktopHubs(deps.homeDir || os.homedir())
     : undefined;
-  const { infos, sawTokenlessCsrfClient } = processInfosFromText(stdout, desktopHubs);
+  const { infos, sawTokenlessCsrfClient } = processInfosFromText(stdout, desktopHubs, deps.includeInteractiveCli === true);
   if (infos.length > 0) return infos;
   if (sawTokenlessCsrfClient) throw errorWithStatus('unavailable', 'Antigravity LS missing --csrf_token');
   throw errorWithStatus('notConfigured', 'Antigravity language server not running');
@@ -479,7 +480,7 @@ function callLs({
   const transport = scheme === 'https' ? https : http;
   const payload = Buffer.from(JSON.stringify(body || {}));
   return new Promise((resolve, reject) => {
-    const req = transport.request({
+    const req = (deps.request || transport.request.bind(transport))({
       host,
       port,
       ...(desktopPid ? {
@@ -1027,6 +1028,7 @@ async function probe(deps = {}) {
 }
 
 module.exports = {
+  connectVerifiedDesktopSocket,
   probe,
   detectProcessInfo,
   detectProcessInfos,

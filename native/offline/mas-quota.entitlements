@@ -11,6 +11,7 @@
   <array>
     <string>/.codex/auth.json</string><string>/.codex/config.toml</string>
     <string>/.claude/.credentials.json</string>
+    <string>/.gemini/antigravity-cli/token-monitor-quota.json</string>
     <string>/.codex/sessions/</string><string>/.codex/archived_sessions/</string>
     <string>/.claude/projects/</string><string>/.claude/sessions/</string>
     <string>/.gemini/tmp/</string><string>/.gemini/antigravity/conversations/</string>
