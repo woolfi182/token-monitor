@@ -91,7 +91,9 @@ test('private settings restore quota rings while rejecting online services and C
   assert.equal(settings.claudeCliFallbackEnabled, false);
   assert.equal(settings.hiddenViews, 'status');
   const cells = buildEdgeDockCells({}, { items: settings.edgeDockItems, limitsEnabled: true });
-  assert.equal(cells.filter(cell => cell.kind !== 'stat').length, 3);
+  assert.equal(cells.filter(cell => cell.kind !== 'stat').length, 4);
+  assert.equal(settings.antigravityLocalLimitsEnabled, true);
+  assert.equal(enforceQuotaSettings({ antigravityLocalLimitsEnabled: false }).antigravityLocalLimitsEnabled, false);
   const disabled = enforceQuotaSettings({ limitsEnabled: false, limitProviders: 'codex,mimo', edgeDockItems: null });
   assert.equal(disabled.limitsEnabled, false);
   assert.equal(disabled.limitProviders, 'codex');

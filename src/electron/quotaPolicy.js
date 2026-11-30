@@ -2,14 +2,16 @@
 'use strict';
 
 const { OFFLINE_SETTINGS } = require('./offlinePolicy');
-const QUOTA_PROVIDERS = ['codex', 'claude', 'cursor'];
+const QUOTA_PROVIDERS = ['codex', 'claude', 'cursor', 'antigravity'];
 
 /** @param {Record<string, any>} settings */
 function enforceQuotaSettings(settings) {
   const enabled = settings.limitsEnabled !== false;
+  const antigravityLocalEnabled = settings.antigravityLocalLimitsEnabled !== false;
   const selected = String(settings.limitProviders || '').split(',').filter(id => QUOTA_PROVIDERS.includes(id));
   Object.assign(settings, OFFLINE_SETTINGS, { offlineMode: false, quotaOnlyMode: true,
-    limitsEnabled: enabled, limitProviders: selected.join(','), claudeCliFallbackEnabled: false });
+    limitsEnabled: enabled, limitProviders: selected.join(','), claudeCliFallbackEnabled: false,
+    antigravityLocalLimitsEnabled: antigravityLocalEnabled });
   settings.hiddenViews = String(settings.hiddenViews || '').split(',').filter(id => id && id !== 'limits' && id !== 'status').concat('status').join(',');
   settings.hiddenHomeModules = String(settings.hiddenHomeModules || '').split(',').filter(id => id && id !== 'limits').join(',');
   if (settings.edgeDockItems === null) {

@@ -1252,6 +1252,7 @@ function credentialProbeDeps(renewed = {}) {
 
 function electronLimitsDeps() {
   return {
+    ...(QUOTA_ONLY_MODE ? { antigravityProbe: require('./antigravityLocalQuota').readLocalAntigravityQuota } : {}),
     claudeAdditionalConfigDirs: settings.claudeAdditionalConfigDirs,
     ...(QUOTA_ONLY_MODE ? { readCodexRpc: async () => { throw new Error('CLI quota fallback is disabled in Private mode'); } } : {}),
     fetch: electronLimitsFetch(),
